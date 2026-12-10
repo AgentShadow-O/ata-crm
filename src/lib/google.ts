@@ -1,0 +1,191 @@
+import { google } from "googleapis";
+import { cookies } from "next/headers";
+
+export const GOOGLE_COOKIE_NAME = "ata_google_tokens";
+
+export interface StoredGoogleTokens {
+  access_token: string;
+  refresh_token?: string;
+  expiry_date?: number;
+  email?: string;
+}
+
+export function isGoogleOAuthConfigured(): boolean {
+  return Boolean(
+    process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET
+  );
+}
+
+export function getGoogleOAuthClient() {
+  const baseUrl = process.env.NEXTAUTH_URL ?? "http://localhost:3000";
+  return new google.auth.OAuth2(
+    process.env.GOOGLE_CLIENT_ID,
+    process.env.GOOGLE_CLIENT_SECRET,
+    `${baseUrl}/api/auth/callback/google`
+  );
+}
+
+export function getGoogleAuthUrl(): string {
+  const client = getGoogleOAuthClient();
+  return client.generateAuthUrl({
+    access_type: "offline",
+    prompt: "consent",
+    scope: [
+      "https://www.googleapis.com/auth/spreadsheets",
+      "https://www.googleapis.com/auth/calendar",
+      "https://www.googleapis.com/auth/userinfo.email",
+    ],
+  });
+}
+
+export async function getStoredGoogleTokens(): Promise<StoredGoogleTokens | null> {
+  const store = await cookies();
+  const raw = store.get(GOOGLE_COOKIE_NAME)?.value;
+  if (!raw) return null;
+  try {
+    return JSON.parse(raw) as StoredGoogleTokens;
+  } catch {
+    return null;
+  }
+}
+
+export function extractSpreadsheetId(input: string): string {
+  const match = input.match(/\/spreadsheets\/d\/([a-zA-Z0-9-_]+)/);
+  if (match) return match[1];
+  return input.trim();
+}
+
+export function classifyUkOrUsPhone(raw?: string | null): {
+  normalized: string;
+  phoneType: "MOBILE_WHATSAPP" | "LANDLINE" | "FREEPHONE" | "UNKNOWN";
+} {
+  if (!raw) return { normalized: "", phoneType: "UNKNOWN" };
+  const cleaned = raw.replace(/[^\d+]/g, "");
+  if (!cleaned) return { normalized: "", phoneType: "UNKNOWN" };
+
+  if (/^(\+447|447|07)\d{9}$/.test(cleaned)) {
+    const normalized = cleaned.startsWith("07")
+      ? `+44${cleaned.slice(1)}`
+      : cleaned.startsWith("44")
+        ? `+${cleaned}`
+        : cleaned;
+    return { normalized, phoneType: "MOBILE_WHATSAPP" };
+  }
+
+  if (/^(\+44800|0800|\+44808|0808)/.test(cleaned)) {
+    return { normalized: cleaned, phoneType: "FREEPHONE" };
+  }
+
+  if (/^(\+44[123]|0[123])/.test(cleaned)) {
+    return { normalized: cleaned, phoneType: "LANDLINE" };
+  }
+
+  return { normalized: cleaned, phoneType: "UNKNOWN" };
+}
+
+export async function listSpreadsheetTabs(
+  tokens: StoredGoogleTokens,
+  spreadsheetId: string
+): Promise<{ title: string; sheetId: number }[]> {
+  const auth = getGoogleOAuthClient();
+  auth.setCredentials(tokens);
+  const sheets = google.sheets({ version: "v4", auth });
+  const res = await sheets.spreadsheets.get({
+    spreadsheetId,
+    fields: "sheets.properties(sheetId,title)",
+  });
+  return (res.data.sheets ?? []).map((s) => ({
+    title: s.properties?.title ?? "Sheet1",
+    sheetId: s.properties?.sheetId ?? 0,
+  }));
+}
+
+export async function readGoogleSheetTab(
+  tokens: StoredGoogleTokens,
+  spreadsheetId: string,
+  range: string
+) {
+  const auth = getGoogleOAuthClient();
+  auth.setCredentials(tokens);
+  const sheets = google.sheets({ version: "v4", auth });
+  const res = await sheets.spreadsheets.values.get({
+    spreadsheetId,
+    range,
+  });
+  return res.data.values ?? [];
+}
+
+export async function updateGoogleSheetCallOutcome(
+  tokens: StoredGoogleTokens,
+  spreadsheetId: string,
+  tabName: string,
+  rowNumber: number,
+  outcome: string,
+  callDate: string
+) {
+  const auth = getGoogleOAuthClient();
+  auth.setCredentials(tokens);
+  const sheets = google.sheets({ version: "v4", auth });
+  // Update Column AB (Status) and Column AC (Call date) in the 29-column layout
+  await sheets.spreadsheets.values.update({
+    spreadsheetId,
+    range: `${tabName}!AB${rowNumber}:AC${rowNumber}`,
+    valueInputOption: "USER_ENTERED",
+    requestBody: {
+      values: [[outcome, callDate]],
+    },
+  });
+}
+
+export async function listGoogleCalendarEvents(tokens: StoredGoogleTokens) {
+  const auth = getGoogleOAuthClient();
+  auth.setCredentials(tokens);
+  const calendar = google.calendar({ version: "v3", auth });
+  const now = new Date();
+  const startOfDay = new Date(now);
+  startOfDay.setHours(0, 0, 0, 0);
+
+  const res = await calendar.events.list({
+    calendarId: "primary",
+    timeMin: startOfDay.toISOString(),
+    maxResults: 20,
+    singleEvents: true,
+    orderBy: "startTime",
+  });
+  return res.data.items ?? [];
+}
+
+export async function createGoogleCalendarEvent(
+  tokens: StoredGoogleTokens,
+  params: {
+    summary: string;
+    description?: string;
+    startIso: string;
+    endIso: string;
+    attendeeEmail?: string;
+  }
+) {
+  const auth = getGoogleOAuthClient();
+  auth.setCredentials(tokens);
+  const calendar = google.calendar({ version: "v3", auth });
+  const res = await calendar.events.insert({
+    calendarId: "primary",
+    conferenceDataVersion: 1,
+    requestBody: {
+      summary: params.summary,
+      description: params.description,
+      start: { dateTime: params.startIso },
+      end: { dateTime: params.endIso },
+      attendees: params.attendeeEmail
+        ? [{ email: params.attendeeEmail }]
+        : undefined,
+      conferenceData: {
+        createRequest: {
+          requestId: `ata-${Date.now()}`,
+          conferenceSolutionKey: { type: "hangoutsMeet" },
+        },
+      },
+    },
+  });
+  return res.data;
+}

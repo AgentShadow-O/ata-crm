@@ -1,0 +1,153 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model GoogleAccount {
+  id           String   @id @default(cuid())
+  email        String   @unique
+  accessToken  String?
+  refreshToken String?
+  expiresAt    Int?
+  scope        String?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+}
+
+model Service {
+  id                 String        @id @default(cuid())
+  name               String        @unique
+  slug               String        @unique
+  description        String?
+  defaultBillingType String        @default("MONTHLY") // MONTHLY | ONE_TIME | HYBRID
+  isActive           Boolean       @default(true)
+  onboardingSteps    String[]      @default([])
+  dealServices       DealService[]
+  createdAt          DateTime      @default(now())
+  updatedAt          DateTime      @updatedAt
+}
+
+model Company {
+  id                String         @id @default(cuid())
+  name              String
+  areaCity          String?
+  website           String?
+  gbpUrl            String?
+  rating            Float?
+  reviewCount       Int?
+  address           String?
+  competitorName    String?
+  keyword           String?
+  qualificationTier String         @default("GREEN") // GREEN | YELLOW | ORANGE | GRAY
+  sheetSourceId     String?
+  sheetTabName      String?
+  sheetRowNumber    Int?
+  contacts          Contact[]
+  deals             Deal[]
+  clientProfile     ClientProfile?
+  activities        Activity[]
+  calendarEvents    CalendarEvent[]
+  createdAt         DateTime       @default(now())
+  updatedAt         DateTime       @updatedAt
+
+  @@index([areaCity])
+  @@index([sheetSourceId, sheetTabName, sheetRowNumber])
+}
+
+model Contact {
+  id               String   @id @default(cuid())
+  companyId        String
+  company          Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  fullName         String
+  role             String?
+  phone            String?
+  altPhone         String?
+  phoneType        String   @default("UNKNOWN") // MOBILE_WHATSAPP | LANDLINE | FREEPHONE | UNKNOWN
+  whatsappVerified Boolean  @default(false)
+  email            String?
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  @@index([phone])
+}
+
+model Deal {
+  id             String        @id @default(cuid())
+  companyId      String
+  company        Company       @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  title          String
+  stage          String        @default("SHEET_LEAD") // SHEET_LEAD | ATTEMPTING | CONNECTED | CALL_BOOKED | PROPOSAL | CLOSED_WON | CLOSED_LOST
+  customSetupFee Float         @default(0)
+  customMrr      Float         @default(0)
+  nextActionDate DateTime?
+  closedAt       DateTime?
+  services       DealService[]
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+}
+
+model DealService {
+  id         String  @id @default(cuid())
+  dealId     String
+  deal       Deal    @relation(fields: [dealId], references: [id], onDelete: Cascade)
+  serviceId  String
+  service    Service @relation(fields: [serviceId], references: [id])
+  setupFee   Float   @default(0)
+  monthlyFee Float   @default(0)
+
+  @@unique([dealId, serviceId])
+}
+
+model ClientProfile {
+  id                   String           @id @default(cuid())
+  companyId            String           @unique
+  company              Company          @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  status               String           @default("ONBOARDING") // ONBOARDING | SPRINT_60_DAY | TOP_3_ACHIEVED | UPSELL_READY | ACTIVE
+  startDate            DateTime         @default(now())
+  targetTop3Date       DateTime?
+  aiReceptionistActive Boolean          @default(false)
+  monthlyRetainer      Float            @default(0)
+  tasks                OnboardingTask[]
+  createdAt            DateTime         @default(now())
+  updatedAt            DateTime         @updatedAt
+}
+
+model OnboardingTask {
+  id              String        @id @default(cuid())
+  clientProfileId String
+  clientProfile   ClientProfile @relation(fields: [clientProfileId], references: [id], onDelete: Cascade)
+  title           String
+  serviceName     String?
+  completed       Boolean       @default(false)
+  dueDate         DateTime?
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+}
+
+model CalendarEvent {
+  id            String   @id @default(cuid())
+  companyId     String?
+  company       Company? @relation(fields: [companyId], references: [id], onDelete: SetNull)
+  googleEventId String?  @unique
+  title         String
+  eventType     String   @default("DISCOVERY") // DISCOVERY | ONBOARDING | FOLLOW_UP | AI_UPSELL
+  startAt       DateTime
+  endAt         DateTime
+  meetLink      String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+}
+
+model Activity {
+  id         String   @id @default(cuid())
+  companyId  String
+  company    Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  type       String   // COLD_CALL | WHATSAPP | EMAIL | MEETING | NOTE | STAGE_CHANGE
+  outcome    String?  // NO_ANSWER | GATEKEEPER | CALLBACK | BOOKED | WON | LOST
+  notes      String?
+  occurredAt DateTime @default(now())
+}
