@@ -17,12 +17,33 @@ export function isGoogleOAuthConfigured(): boolean {
 }
 
 export function getGoogleOAuthClient() {
-  const baseUrl = process.env.NEXTAUTH_URL ?? "http://localhost:3000";
+  const baseUrl =
+    process.env.NEXTAUTH_URL ??
+    (process.env.VERCEL_PROJECT_PRODUCTION_URL
+      ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`
+      : "http://localhost:3000");
   return new google.auth.OAuth2(
     process.env.GOOGLE_CLIENT_ID,
     process.env.GOOGLE_CLIENT_SECRET,
     `${baseUrl}/api/auth/callback/google`
   );
+}
+
+export async function getValidGoogleAuth(tokens: StoredGoogleTokens) {
+  const auth = getGoogleOAuthClient();
+  auth.setCredentials(tokens);
+  if (
+    tokens.refresh_token &&
+    tokens.expiry_date &&
+    tokens.expiry_date <= Date.now() + 60_000
+  ) {
+    const { credentials } = await auth.refreshAccessToken();
+    auth.setCredentials({
+      ...tokens,
+      ...credentials,
+    });
+  }
+  return auth;
 }
 
 export function getGoogleAuthUrl(): string {
@@ -87,8 +108,7 @@ export async function listSpreadsheetTabs(
   tokens: StoredGoogleTokens,
   spreadsheetId: string
 ): Promise<{ title: string; sheetId: number }[]> {
-  const auth = getGoogleOAuthClient();
-  auth.setCredentials(tokens);
+  const auth = await getValidGoogleAuth(tokens);
   const sheets = google.sheets({ version: "v4", auth });
   const res = await sheets.spreadsheets.get({
     spreadsheetId,
@@ -105,8 +125,7 @@ export async function readGoogleSheetTab(
   spreadsheetId: string,
   range: string
 ) {
-  const auth = getGoogleOAuthClient();
-  auth.setCredentials(tokens);
+  const auth = await getValidGoogleAuth(tokens);
   const sheets = google.sheets({ version: "v4", auth });
   const res = await sheets.spreadsheets.values.get({
     spreadsheetId,
@@ -123,8 +142,7 @@ export async function updateGoogleSheetCallOutcome(
   outcome: string,
   callDate: string
 ) {
-  const auth = getGoogleOAuthClient();
-  auth.setCredentials(tokens);
+  const auth = await getValidGoogleAuth(tokens);
   const sheets = google.sheets({ version: "v4", auth });
   // Update Column AB (Status) and Column AC (Call date) in the 29-column layout
   await sheets.spreadsheets.values.update({
@@ -137,22 +155,48 @@ export async function updateGoogleSheetCallOutcome(
   });
 }
 
-export async function listGoogleCalendarEvents(tokens: StoredGoogleTokens) {
-  const auth = getGoogleOAuthClient();
-  auth.setCredentials(tokens);
+export interface CalendarEventItem {
+  id: string;
+  title: string;
+  startAt: string;
+  endAt: string;
+  meetLink: string;
+  description: string;
+  htmlLink: string;
+}
+
+export async function listGoogleCalendarEvents(
+  tokens: StoredGoogleTokens,
+  options?: { timeMin?: string; timeMax?: string }
+): Promise<CalendarEventItem[]> {
+  const auth = await getValidGoogleAuth(tokens);
   const calendar = google.calendar({ version: "v3", auth });
   const now = new Date();
-  const startOfDay = new Date(now);
-  startOfDay.setHours(0, 0, 0, 0);
+  const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1, 0, 0, 0, 0);
+  const defaultMax = new Date(now.getTime() + 45 * 24 * 60 * 60 * 1000);
 
   const res = await calendar.events.list({
     calendarId: "primary",
-    timeMin: startOfDay.toISOString(),
-    maxResults: 20,
+    timeMin: options?.timeMin ?? startOfMonth.toISOString(),
+    timeMax: options?.timeMax ?? defaultMax.toISOString(),
+    maxResults: 100,
     singleEvents: true,
     orderBy: "startTime",
   });
-  return res.data.items ?? [];
+
+  return (res.data.items ?? []).map((ev) => ({
+    id: ev.id ?? "",
+    title: ev.summary ?? "Untitled Call",
+    startAt: ev.start?.dateTime ?? ev.start?.date ?? "",
+    endAt: ev.end?.dateTime ?? ev.end?.date ?? "",
+    meetLink:
+      ev.hangoutLink ??
+      ev.conferenceData?.entryPoints?.find((ep) => ep.entryPointType === "video")
+        ?.uri ??
+      "",
+    description: ev.description ?? "",
+    htmlLink: ev.htmlLink ?? "",
+  }));
 }
 
 export async function createGoogleCalendarEvent(
@@ -165,8 +209,7 @@ export async function createGoogleCalendarEvent(
     attendeeEmail?: string;
   }
 ) {
-  const auth = getGoogleOAuthClient();
-  auth.setCredentials(tokens);
+  const auth = await getValidGoogleAuth(tokens);
   const calendar = google.calendar({ version: "v3", auth });
   const res = await calendar.events.insert({
     calendarId: "primary",
@@ -188,4 +231,16 @@ export async function createGoogleCalendarEvent(
     },
   });
   return res.data;
+}
+
+export async function deleteGoogleCalendarEvent(
+  tokens: StoredGoogleTokens,
+  eventId: string
+): Promise<void> {
+  const auth = await getValidGoogleAuth(tokens);
+  const calendar = google.calendar({ version: "v3", auth });
+  await calendar.events.delete({
+    calendarId: "primary",
+    eventId,
+  });
 }

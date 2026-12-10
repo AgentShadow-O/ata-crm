@@ -1,21 +1,21 @@
-import { NextResponse } from "next/server";
-import { getStoredGoogleTokens, listGoogleCalendarEvents } from "@/lib/google";
+import { NextRequest, NextResponse } from "next/server";
+import {
+  deleteGoogleCalendarEvent,
+  getStoredGoogleTokens,
+  listGoogleCalendarEvents,
+} from "@/lib/google";
 
-export async function GET() {
+export async function GET(req: NextRequest) {
   try {
     const tokens = await getStoredGoogleTokens();
     if (!tokens?.access_token) {
       return NextResponse.json({ connected: false, events: [] });
     }
 
-    const items = await listGoogleCalendarEvents(tokens);
-    const events = items.map((ev) => ({
-      id: ev.id ?? String(Math.random()),
-      title: ev.summary ?? "Untitled Call",
-      startAt: ev.start?.dateTime ?? ev.start?.date ?? "",
-      meetLink: ev.hangoutLink ?? ev.htmlLink ?? "",
-      description: ev.description ?? "",
-    }));
+    const timeMin = req.nextUrl.searchParams.get("timeMin") ?? undefined;
+    const timeMax = req.nextUrl.searchParams.get("timeMax") ?? undefined;
+
+    const events = await listGoogleCalendarEvents(tokens, { timeMin, timeMax });
 
     return NextResponse.json({ connected: true, events });
   } catch (err) {
@@ -25,6 +25,34 @@ export async function GET() {
         events: [],
         error: err instanceof Error ? err.message : "Calendar fetch failed",
       },
+      { status: 500 }
+    );
+  }
+}
+
+export async function DELETE(req: NextRequest) {
+  try {
+    const tokens = await getStoredGoogleTokens();
+    if (!tokens?.access_token) {
+      return NextResponse.json(
+        { error: "Connect Google Account in Settings to manage calendar events." },
+        { status: 401 }
+      );
+    }
+
+    const eventId = req.nextUrl.searchParams.get("eventId");
+    if (!eventId) {
+      return NextResponse.json(
+        { error: "eventId query parameter is required" },
+        { status: 400 }
+      );
+    }
+
+    await deleteGoogleCalendarEvent(tokens, eventId);
+    return NextResponse.json({ deleted: true, eventId });
+  } catch (err) {
+    return NextResponse.json(
+      { error: err instanceof Error ? err.message : "Calendar delete failed" },
       { status: 500 }
     );
   }
