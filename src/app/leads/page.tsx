@@ -27,12 +27,38 @@ export default function LeadsPage() {
   React.useEffect(() => {
     const qParam = new URLSearchParams(window.location.search).get("q");
     if (qParam) setQuery(qParam);
+
+    // Auto-discover all tabs from the linked Google Sheet on load
+    fetch("/api/sheets/tabs", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ sheetUrlOrId: DEFAULT_SHEET_URL }),
+    })
+      .then((r) => r.json())
+      .then((data) => {
+        if (data.tabs?.length) {
+          const titles = data.tabs
+            .map((t: { title: string }) => t.title)
+            .filter((t: string) => t.toLowerCase() !== "list");
+          if (titles.length) {
+            setTabs(titles);
+            if (!titles.includes(selectedTab)) setSelectedTab(titles[0]);
+          }
+        }
+      })
+      .catch(() => {});
   }, []);
   const [sheetUrl, setSheetUrl] = useState(DEFAULT_SHEET_URL);
   const [tabs, setTabs] = useState<string[]>([
     "Manchester",
     "Salford",
     "Stockport",
+    "Bolton",
+    "Rochdale",
+    "Bury",
+    "Oldham",
+    "Wigan",
+    "Trafford",
     "Birmingham",
   ]);
   const [selectedTab, setSelectedTab] = useState("Manchester");

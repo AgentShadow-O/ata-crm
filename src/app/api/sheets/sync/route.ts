@@ -70,7 +70,7 @@ export async function POST(req: NextRequest) {
       rows = await readGoogleSheetTab(
         tokens,
         spreadsheetId,
-        `${body.tabName}!A1:AC250`
+        `${body.tabName}!A1:AC1000`
       );
     } else {
       // Fallback: works immediately on link-shared sheets without OAuth
