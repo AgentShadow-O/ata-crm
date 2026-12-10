@@ -13,8 +13,11 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en">
-      <body className="min-h-screen bg-[#0B0B0D] text-[#F4F4F6]">
+    <html lang="en" suppressHydrationWarning>
+      <body
+        suppressHydrationWarning
+        className="min-h-screen bg-[#060813] text-[#F4F6FB]"
+      >
         <AppShell>{children}</AppShell>
       </body>
     </html>

@@ -13,6 +13,7 @@ export default function SettingsPage() {
     connected: boolean;
     email: string | null;
   }>({ configured: false, connected: false, email: null });
+  const [banner, setBanner] = useState<string | null>(null);
 
   const loadStatus = () => {
     fetch("/api/auth/status")
@@ -23,6 +24,14 @@ export default function SettingsPage() {
 
   useEffect(() => {
     loadStatus();
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("error") === "missing_google_env") {
+      setBanner(
+        "Google OAuth needs GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET in your .env file (or Vercel Environment Variables). Note: Public/link-shared Google Sheets already sync without OAuth!"
+      );
+    } else if (params.get("connected") === "1") {
+      setBanner("Google Account connected! Sheets & Calendar are now live.");
+    }
   }, []);
 
   const disconnectGoogle = async () => {
@@ -60,6 +69,12 @@ export default function SettingsPage() {
           extensible service catalog.
         </p>
       </div>
+
+      {banner && (
+        <div className="p-4 rounded-2xl bg-[#162447] border border-[#3B6EFF]/45 text-xs text-[#E2E8F0]">
+          {banner}
+        </div>
+      )}
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
         {/* Google OAuth Connection Card */}

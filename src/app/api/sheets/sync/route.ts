@@ -7,16 +7,48 @@ import {
   updateGoogleSheetCallOutcome,
 } from "@/lib/google";
 
+function parseCsvRows(csv: string): string[][] {
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let cell = "";
+  let inQuotes = false;
+
+  for (let i = 0; i < csv.length; i++) {
+    const ch = csv[i];
+    const next = csv[i + 1];
+    if (inQuotes) {
+      if (ch === '"' && next === '"') {
+        cell += '"';
+        i++;
+      } else if (ch === '"') {
+        inQuotes = false;
+      } else {
+        cell += ch;
+      }
+    } else if (ch === '"') {
+      inQuotes = true;
+    } else if (ch === ",") {
+      row.push(cell);
+      cell = "";
+    } else if (ch === "\n" || ch === "\r") {
+      if (ch === "\r" && next === "\n") i++;
+      row.push(cell);
+      rows.push(row);
+      row = [];
+      cell = "";
+    } else {
+      cell += ch;
+    }
+  }
+  if (cell.length > 0 || row.length > 0) {
+    row.push(cell);
+    rows.push(row);
+  }
+  return rows;
+}
+
 export async function POST(req: NextRequest) {
   try {
-    const tokens = await getStoredGoogleTokens();
-    if (!tokens?.access_token) {
-      return NextResponse.json(
-        { error: "Not connected to Google. Connect in Settings first." },
-        { status: 401 }
-      );
-    }
-
     const body = (await req.json()) as {
       sheetUrlOrId?: string;
       tabName?: string;
@@ -30,14 +62,38 @@ export async function POST(req: NextRequest) {
     }
 
     const spreadsheetId = extractSpreadsheetId(body.sheetUrlOrId);
-    const rows = await readGoogleSheetTab(
-      tokens,
-      spreadsheetId,
-      `${body.tabName}!A1:AC250`
-    );
+    const tokens = await getStoredGoogleTokens();
+    let rows: string[][] = [];
+    let mode: "oauth" | "public_csv" = "oauth";
+
+    if (tokens?.access_token) {
+      rows = await readGoogleSheetTab(
+        tokens,
+        spreadsheetId,
+        `${body.tabName}!A1:AC250`
+      );
+    } else {
+      // Fallback: works immediately on link-shared sheets without OAuth
+      mode = "public_csv";
+      const csvUrl = `https://docs.google.com/spreadsheets/d/${spreadsheetId}/gviz/tq?tqx=out:csv&sheet=${encodeURIComponent(
+        body.tabName
+      )}`;
+      const csvRes = await fetch(csvUrl, { cache: "no-store" });
+      if (!csvRes.ok) {
+        return NextResponse.json(
+          {
+            error:
+              "Sheet is private. Connect Google in Settings or set sheet access to 'Anyone with the link'.",
+          },
+          { status: 401 }
+        );
+      }
+      const csvText = await csvRes.text();
+      rows = parseCsvRows(csvText);
+    }
 
     if (rows.length <= 2) {
-      return NextResponse.json({ spreadsheetId, imported: 0, leads: [] });
+      return NextResponse.json({ spreadsheetId, mode, imported: 0, leads: [] });
     }
 
     const leads = rows
@@ -68,7 +124,6 @@ export async function POST(req: NextRequest) {
           website: row[5] ?? "",
           competitorName: row[14] ?? "",
           keyword: row[21] ?? "",
-          talkingPoints: row[16] ?? "",
           servicePitch: "Local SEO, AEO & GEO",
           customMrr: 1200,
           customSetupFee: 500,
@@ -83,6 +138,7 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({
       spreadsheetId,
+      mode,
       imported: leads.length,
       leads,
     });
@@ -99,7 +155,7 @@ export async function PATCH(req: NextRequest) {
     const tokens = await getStoredGoogleTokens();
     if (!tokens?.access_token) {
       return NextResponse.json(
-        { error: "Not connected to Google" },
+        { error: "Connect Google in Settings for live sheet write-back" },
         { status: 401 }
       );
     }

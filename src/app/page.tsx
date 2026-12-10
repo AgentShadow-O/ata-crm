@@ -181,21 +181,21 @@ export default function OverviewPage() {
             </Link>
           </div>
 
-          <div className="grid grid-cols-7 gap-3 items-end h-48 pt-6 px-2">
+          <div className="grid grid-cols-7 gap-3 items-end h-48 pt-8 px-2">
             {MONTHLY_REVENUE.map((bar, i) => (
               <div
                 key={bar.month}
-                className="flex flex-col items-center gap-2 h-full justify-end"
+                className="flex flex-col items-center gap-2 h-full justify-end relative"
               >
                 {i === MONTHLY_REVENUE.length - 1 && (
-                  <span className="px-2 py-0.5 rounded-md bg-[#162447] border border-[#3B6EFF]/40 text-[10px] font-mono-num text-[#60A5FA]">
+                  <span className="absolute -top-6 px-2 py-0.5 rounded-md bg-[#162447] border border-[#3B6EFF]/40 text-[10px] font-mono-num text-[#60A5FA] whitespace-nowrap">
                     £{(bar.value / 1000).toFixed(1)}k
                   </span>
                 )}
                 <div
                   className={
                     i === MONTHLY_REVENUE.length - 1
-                      ? "w-full rounded-t-xl bg-[#60A5FA]"
+                      ? "w-full rounded-t-xl bg-[#60A5FA] shadow-[0_0_16px_rgba(96,165,250,0.4)]"
                       : "w-full rounded-t-xl bg-[#3B6EFF]"
                   }
                   style={{ height: `${bar.pct}%` }}

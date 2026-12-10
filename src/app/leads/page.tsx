@@ -23,6 +23,11 @@ export default function LeadsPage() {
   const [selectedLead, setSelectedLead] = useState<LeadRecord | null>(null);
   const [query, setQuery] = useState("");
   const [smartView, setSmartView] = useState<SmartView>("ALL");
+
+  React.useEffect(() => {
+    const qParam = new URLSearchParams(window.location.search).get("q");
+    if (qParam) setQuery(qParam);
+  }, []);
   const [sheetUrl, setSheetUrl] = useState(DEFAULT_SHEET_URL);
   const [tabs, setTabs] = useState<string[]>([
     "Manchester",
