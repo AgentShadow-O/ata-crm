@@ -9,17 +9,14 @@ import { prisma } from "@/lib/prisma";
 
 export async function GET(req: NextRequest) {
   const code = req.nextUrl.searchParams.get("code");
-  const baseUrl =
-    process.env.NEXTAUTH_URL ??
-    req.nextUrl.origin ??
-    "http://localhost:3000";
+  const baseUrl = req.nextUrl.origin;
 
   if (!code) {
     return NextResponse.redirect(new URL("/settings?error=no_code", baseUrl));
   }
 
   try {
-    const client = getGoogleOAuthClient();
+    const client = getGoogleOAuthClient(baseUrl);
     const { tokens } = await client.getToken(code);
     client.setCredentials(tokens);
 

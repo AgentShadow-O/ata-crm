@@ -17,12 +17,14 @@ export function isGoogleOAuthConfigured(): boolean {
   );
 }
 
-export function getGoogleOAuthClient() {
-  const baseUrl =
+export function getGoogleOAuthClient(origin?: string) {
+  const rawBase =
+    origin ??
     process.env.NEXTAUTH_URL ??
     (process.env.VERCEL_PROJECT_PRODUCTION_URL
       ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`
       : "http://localhost:3000");
+  const baseUrl = rawBase.replace(/\/+$/, "");
   return new google.auth.OAuth2(
     process.env.GOOGLE_CLIENT_ID,
     process.env.GOOGLE_CLIENT_SECRET,
@@ -47,8 +49,8 @@ export async function getValidGoogleAuth(tokens: StoredGoogleTokens) {
   return auth;
 }
 
-export function getGoogleAuthUrl(): string {
-  const client = getGoogleOAuthClient();
+export function getGoogleAuthUrl(origin?: string): string {
+  const client = getGoogleOAuthClient(origin);
   return client.generateAuthUrl({
     access_type: "offline",
     prompt: "consent",

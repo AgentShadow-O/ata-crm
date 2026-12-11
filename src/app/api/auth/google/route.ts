@@ -1,12 +1,13 @@
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import { getGoogleAuthUrl, isGoogleOAuthConfigured } from "@/lib/google";
 
-export async function GET() {
+export async function GET(req: NextRequest) {
+  const origin = req.nextUrl.origin;
   if (!isGoogleOAuthConfigured()) {
     return NextResponse.redirect(
-      new URL("/settings?error=missing_google_env", process.env.NEXTAUTH_URL ?? "http://localhost:3000")
+      new URL("/settings?error=missing_google_env", origin)
     );
   }
-  const url = getGoogleAuthUrl();
+  const url = getGoogleAuthUrl(origin);
   return NextResponse.redirect(url);
 }
