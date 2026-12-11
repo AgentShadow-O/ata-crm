@@ -36,16 +36,16 @@ export default function OnboardingPage() {
               className="bento-card p-5 flex flex-col justify-between space-y-4"
             >
               <div className="space-y-3">
-                <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <h2 className="text-sm font-semibold text-white">
+                <div className="flex items-start justify-between gap-2 min-h-[42px]">
+                  <div className="min-w-0">
+                    <h2 className="text-sm font-semibold text-white truncate">
                       {client.companyName}
                     </h2>
-                    <p className="text-[11px] text-[#8E8E98]">
+                    <p className="text-[11px] text-[#8E8E98] truncate">
                       {client.ownerName} · {client.areaCity}
                     </p>
                   </div>
-                  <span className="font-mono-num text-xs font-semibold text-[#60A5FA]">
+                  <span className="font-mono-num text-xs font-semibold text-[#60A5FA] whitespace-nowrap shrink-0">
                     £{client.monthlyRetainer.toLocaleString()}/mo
                   </span>
                 </div>
@@ -102,8 +102,8 @@ export default function OnboardingPage() {
                   <span className="text-[11px] text-[#8E8E98]">
                     Next: AI Receptionist
                   </span>
-                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#162447] text-[#60A5FA] text-[10px] font-semibold">
-                    <Sparkles className="w-3 h-3" />
+                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#162447] text-[#60A5FA] text-[10px] font-semibold whitespace-nowrap">
+                    <Sparkles className="w-3 h-3 shrink-0" />
                     Day-60 Upsell
                   </span>
                 </div>

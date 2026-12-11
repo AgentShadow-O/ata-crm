@@ -124,15 +124,12 @@ export function CrmProvider({ children }: { children: React.ReactNode }) {
   const saveSyncedLeads = useCallback(
     async (newLeads: LeadRecord[], spreadsheetId?: string) => {
       setLeads(newLeads);
-      try {
-        await fetch("/api/crm/leads", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ leads: newLeads, spreadsheetId }),
-        });
-      } catch {
-        // local state already updated
-      }
+      // Persist in background so the UI updates immediately without blocking
+      fetch("/api/crm/leads", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ leads: newLeads, spreadsheetId }),
+      }).catch(() => {});
     },
     []
   );

@@ -72,6 +72,7 @@ export function LeadDrawer({
           </div>
           <button
             onClick={onClose}
+            aria-label="Close lead drawer"
             className="w-8 h-8 rounded-full bg-[#141D36] text-[#A1AEC9] hover:text-white flex items-center justify-center"
           >
             <X className="w-4 h-4" />
@@ -80,22 +81,36 @@ export function LeadDrawer({
 
         {/* Quick Actions */}
         <div className="grid grid-cols-3 gap-2.5">
-          <a
-            href={`tel:${lead.phone.replace(/\s+/g, "")}`}
-            className="px-3 py-2.5 rounded-xl bg-[#3B6EFF] text-white text-xs font-semibold flex items-center justify-center gap-1.5 hover:bg-[#2E5CE6]"
-          >
-            <Phone className="w-3.5 h-3.5" />
-            Call Now
-          </a>
-          <a
-            href={lead.website || "#"}
-            target="_blank"
-            rel="noreferrer"
-            className="px-3 py-2.5 rounded-xl bg-[#0E1426] border border-[#3B6EFF]/25 text-[#D4DCF0] text-xs font-medium flex items-center justify-center gap-1.5 hover:border-[#3B6EFF]"
-          >
-            <Globe className="w-3.5 h-3.5 text-[#60A5FA]" />
-            Website
-          </a>
+          {lead.phone && lead.phone !== "Not listed" ? (
+            <a
+              href={`tel:${lead.phone.replace(/\s+/g, "")}`}
+              className="px-3 py-2.5 rounded-xl bg-[#3B6EFF] text-white text-xs font-semibold flex items-center justify-center gap-1.5 hover:bg-[#2E5CE6]"
+            >
+              <Phone className="w-3.5 h-3.5" />
+              Call Now
+            </a>
+          ) : (
+            <span className="px-3 py-2.5 rounded-xl bg-[#141D36]/50 text-[#52525B] text-xs font-semibold flex items-center justify-center gap-1.5 cursor-not-allowed">
+              <Phone className="w-3.5 h-3.5" />
+              No Phone
+            </span>
+          )}
+          {lead.website ? (
+            <a
+              href={lead.website}
+              target="_blank"
+              rel="noreferrer"
+              className="px-3 py-2.5 rounded-xl bg-[#0E1426] border border-[#3B6EFF]/25 text-[#D4DCF0] text-xs font-medium flex items-center justify-center gap-1.5 hover:border-[#3B6EFF]"
+            >
+              <Globe className="w-3.5 h-3.5 text-[#60A5FA]" />
+              Website
+            </a>
+          ) : (
+            <span className="px-3 py-2.5 rounded-xl bg-[#0E1426]/50 border border-[#3B6EFF]/10 text-[#52525B] text-xs font-medium flex items-center justify-center gap-1.5 cursor-not-allowed">
+              <Globe className="w-3.5 h-3.5" />
+              No Website
+            </span>
+          )}
           <button
             onClick={() => {
               onUpdateLead({

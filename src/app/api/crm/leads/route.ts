@@ -8,62 +8,67 @@ export async function POST(req: NextRequest) {
       leads: LeadRecord[];
       spreadsheetId?: string;
     };
-    if (!Array.isArray(leads)) {
+    if (!Array.isArray(leads) || leads.length === 0) {
       return NextResponse.json({ error: "leads array required" }, { status: 400 });
     }
 
-    for (const lead of leads.slice(0, 150)) {
-      const existing = await prisma.company.findFirst({
-        where: {
-          name: lead.companyName,
-          sheetTabName: lead.sheetTab,
-        },
-      });
+    const slice = leads.slice(0, 150);
+    const tabName = slice[0]?.sheetTab || "Manchester";
 
-      if (existing) {
-        await prisma.company.update({
-          where: { id: existing.id },
-          data: {
-            areaCity: lead.areaCity,
-            website: lead.website || undefined,
-            competitorName: lead.competitorName || undefined,
-            keyword: lead.keyword || undefined,
-            sheetSourceId: spreadsheetId || undefined,
-            sheetRowNumber: lead.sheetRow,
-          },
-        });
-      } else {
-        await prisma.company.create({
-          data: {
-            name: lead.companyName,
-            areaCity: lead.areaCity,
-            website: lead.website || undefined,
-            competitorName: lead.competitorName || undefined,
-            keyword: lead.keyword || undefined,
-            sheetSourceId: spreadsheetId || undefined,
-            sheetTabName: lead.sheetTab,
-            sheetRowNumber: lead.sheetRow,
-            contacts: {
-              create: {
-                fullName: lead.ownerName || "Owner / Director",
-                phone: lead.phone,
-                phoneType: lead.phoneType,
+    // Single query to find already-saved companies in this tab
+    const existingCompanies = await prisma.company.findMany({
+      where: { sheetTabName: tabName },
+      select: { id: true, name: true },
+    });
+    const existingByName = new Map(
+      existingCompanies.map((c) => [c.name.toLowerCase(), c.id])
+    );
+
+    const toCreate = slice.filter(
+      (l) => !existingByName.has(l.companyName.toLowerCase())
+    );
+
+    // Process new companies in parallel batches of 15 (fast, <1s on Vercel)
+    const BATCH = 15;
+    for (let i = 0; i < toCreate.length; i += BATCH) {
+      await Promise.all(
+        toCreate.slice(i, i + BATCH).map((lead) =>
+          prisma.company.create({
+            data: {
+              name: lead.companyName,
+              areaCity: lead.areaCity,
+              website: lead.website || undefined,
+              competitorName: lead.competitorName || undefined,
+              keyword: lead.keyword || undefined,
+              sheetSourceId: spreadsheetId || undefined,
+              sheetTabName: lead.sheetTab,
+              sheetRowNumber: lead.sheetRow,
+              contacts: {
+                create: {
+                  fullName: lead.ownerName || "Owner / Director",
+                  phone: lead.phone,
+                  phoneType: lead.phoneType,
+                },
+              },
+              deals: {
+                create: {
+                  title: lead.servicePitch || "Local SEO, AEO & GEO",
+                  stage: lead.stage || "SHEET_LEAD",
+                  customMrr: lead.customMrr || 1200,
+                  customSetupFee: lead.customSetupFee || 500,
+                },
               },
             },
-            deals: {
-              create: {
-                title: lead.servicePitch || "Local SEO, AEO & GEO",
-                stage: lead.stage || "SHEET_LEAD",
-                customMrr: lead.customMrr || 1200,
-                customSetupFee: lead.customSetupFee || 500,
-              },
-            },
-          },
-        });
-      }
+          })
+        )
+      );
     }
 
-    return NextResponse.json({ ok: true, count: leads.length });
+    return NextResponse.json({
+      ok: true,
+      created: toCreate.length,
+      total: slice.length,
+    });
   } catch (err) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : "Save leads failed" },

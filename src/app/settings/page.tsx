@@ -111,7 +111,7 @@ export default function SettingsPage() {
                     from Google Cloud Console with redirect URI:
                   </p>
                   <code className="block bg-[#060813] p-2 rounded-lg text-[11px] text-[#6EE7A0] break-all">
-                    http://localhost:3000/api/auth/callback/google
+                    https://ataconsultingcrm.vercel.app/api/auth/callback/google
                   </code>
                 </div>
               )}

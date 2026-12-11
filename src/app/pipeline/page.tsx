@@ -51,11 +51,11 @@ export default function PipelinePage() {
           return (
             <div key={stage.key} className="bento-card overflow-hidden flex flex-col">
               <div className={`h-1.5 w-full ${stage.accent}`} />
-              <div className="p-3.5 border-b border-[#3B6EFF]/15 flex items-center justify-between">
-                <span className="text-xs font-semibold text-white">
+              <div className="p-3.5 min-h-[48px] border-b border-[#3B6EFF]/15 flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-white whitespace-nowrap truncate">
                   {stage.label}
                 </span>
-                <span className="font-mono-num text-[11px] text-[#60A5FA]">
+                <span className="font-mono-num text-[11px] text-[#60A5FA] whitespace-nowrap">
                   £{stageMrr.toLocaleString()}
                 </span>
               </div>

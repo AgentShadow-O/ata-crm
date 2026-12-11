@@ -77,10 +77,14 @@ export default function LeadsPage() {
       if (!res.ok) {
         notify(data.error || "Connect Google in Settings first");
       } else if (data.tabs?.length) {
-        const titles = data.tabs.map((t: { title: string }) => t.title);
-        setTabs(titles);
-        setSelectedTab(titles[0]);
-        notify(`Loaded ${titles.length} tabs from Google Sheets`);
+        const titles = data.tabs
+          .map((t: { title: string }) => t.title)
+          .filter((t: string) => t.toLowerCase() !== "list");
+        if (titles.length) {
+          setTabs(titles);
+          if (!titles.includes(selectedTab)) setSelectedTab(titles[0]);
+          notify(`Loaded ${titles.length} city tabs from Google Sheets`);
+        }
       }
     } catch {
       notify("Could not reach Google Sheets API");
@@ -361,7 +365,7 @@ export default function LeadsPage() {
                 </td>
                 <td className="py-3.5 px-4">
                   <span
-                    className={`px-2.5 py-1 rounded-full text-[11px] font-medium ${STATUS_STYLE[lead.statusLabel]}`}
+                    className={`inline-block whitespace-nowrap px-2.5 py-1 rounded-full text-[11px] font-medium ${STATUS_STYLE[lead.statusLabel]}`}
                   >
                     {lead.statusLabel}
                   </span>
@@ -370,14 +374,21 @@ export default function LeadsPage() {
                   className="py-3.5 px-4"
                   onClick={(e) => e.stopPropagation()}
                 >
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <a
-                      href={`tel:${lead.phone.replace(/\s+/g, "")}`}
-                      className="px-2.5 py-1 rounded-lg bg-[#141D36] text-[#D4DCF0] hover:text-white flex items-center gap-1"
-                    >
-                      <Phone className="w-3 h-3 text-[#60A5FA]" />
-                      Call
-                    </a>
+                  <div className="flex items-center gap-1.5 whitespace-nowrap">
+                    {lead.phone && lead.phone !== "Not listed" ? (
+                      <a
+                        href={`tel:${lead.phone.replace(/\s+/g, "")}`}
+                        className="px-2.5 py-1 rounded-lg bg-[#141D36] text-[#D4DCF0] hover:text-white flex items-center gap-1"
+                      >
+                        <Phone className="w-3 h-3 text-[#60A5FA]" />
+                        Call
+                      </a>
+                    ) : (
+                      <span className="px-2.5 py-1 rounded-lg bg-[#141D36]/50 text-[#52525B] flex items-center gap-1 cursor-not-allowed">
+                        <Phone className="w-3 h-3" />
+                        No #
+                      </span>
+                    )}
                     <button
                       onClick={() => handleCallOutcome(lead, "Callback")}
                       className="px-2.5 py-1 rounded-lg bg-[#090D1C] border border-[#3B6EFF]/25 text-[#A1AEC9] hover:text-white"

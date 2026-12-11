@@ -393,7 +393,12 @@ export default function CalendarPage() {
       </div>
 
       {/* 1. Direct Google Calendar Connection Banner */}
-      {!authStatus.loading && !authStatus.connected ? (
+      {authStatus.loading ? (
+        <div className="rounded-[20px] p-4 bg-[#0E1426]/80 border border-[#3B6EFF]/20 flex items-center gap-3 text-xs text-[#8E9BB8]">
+          <RefreshCw className="w-4 h-4 text-[#60A5FA] animate-spin" />
+          Checking Google Calendar connection...
+        </div>
+      ) : !authStatus.connected ? (
         <div className="rounded-[20px] p-5 bg-gradient-to-r from-[#162447]/95 via-[#0E1426]/95 to-[#1E3A8A]/45 border border-[#3B6EFF]/45 shadow-[0_8px_32px_rgba(59,110,255,0.2)] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="flex items-start gap-3.5 min-w-0">
             <div className="w-10 h-10 rounded-xl bg-[#3B6EFF]/20 border border-[#60A5FA]/35 flex items-center justify-center shrink-0">
