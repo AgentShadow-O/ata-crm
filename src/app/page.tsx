@@ -4,10 +4,9 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { ArrowUpRight, Calendar, Check, User } from "lucide-react";
 import {
-  INITIAL_CLIENTS,
-  INITIAL_LEADS,
   TODAY_CALENDAR_CALLS,
 } from "@/lib/demo-data";
+import { useCrm } from "@/components/CrmProvider";
 
 const MONTHLY_REVENUE = [
   { month: "JUN", value: 9200, pct: 64 },
@@ -59,11 +58,12 @@ function isSameLocalDay(isoString: string, reference: Date): boolean {
 }
 
 export default function OverviewPage() {
-  const totalMrr = INITIAL_CLIENTS.reduce((sum, c) => sum + c.monthlyRetainer, 0);
-  const onboardingCount = INITIAL_CLIENTS.filter(
+  const { clients, leads } = useCrm();
+  const totalMrr = clients.reduce((sum, c) => sum + c.monthlyRetainer, 0);
+  const onboardingCount = clients.filter(
     (c) => c.status === "ONBOARDING"
   ).length;
-  const upsellReadyCount = INITIAL_CLIENTS.filter(
+  const upsellReadyCount = clients.filter(
     (c) => c.status === "UPSELL_READY"
   ).length;
 
@@ -202,7 +202,7 @@ export default function OverviewPage() {
             </div>
             <div className="flex items-center gap-2.5 my-2 flex-wrap">
               <span className="text-3xl font-bold font-mono-num text-white">
-                {INITIAL_CLIENTS.length}
+                {clients.length}
               </span>
               <span className="px-2 py-0.5 rounded-full bg-[#193524] text-[#4ADE80] text-[10px] font-semibold">
                 +3 new
@@ -229,7 +229,7 @@ export default function OverviewPage() {
             </div>
             <div className="flex items-center gap-2.5 my-2 flex-wrap">
               <span className="text-3xl font-bold font-mono-num text-white">
-                {INITIAL_LEADS.length}
+                {leads.length}
               </span>
               <span className="px-2 py-0.5 rounded-full bg-[#162447] text-[#60A5FA] text-[10px] font-semibold">
                 Synced

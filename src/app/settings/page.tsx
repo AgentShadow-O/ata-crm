@@ -1,29 +1,17 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { DEFAULT_SERVICES, ServiceItem } from "@/lib/demo-data";
+import { useCrm } from "@/components/CrmProvider";
 import { Plus, Layers, Link2, CheckCircle2, AlertCircle } from "lucide-react";
 
 export default function SettingsPage() {
-  const [services, setServices] = useState<ServiceItem[]>(DEFAULT_SERVICES);
+  const { googleAuth: authStatus, refreshAuth, services, addService } = useCrm();
   const [newName, setNewName] = useState("");
   const [newDesc, setNewDesc] = useState("");
-  const [authStatus, setAuthStatus] = useState<{
-    configured: boolean;
-    connected: boolean;
-    email: string | null;
-  }>({ configured: false, connected: false, email: null });
   const [banner, setBanner] = useState<string | null>(null);
 
-  const loadStatus = () => {
-    fetch("/api/auth/status")
-      .then((r) => r.json())
-      .then((d) => setAuthStatus(d))
-      .catch(() => {});
-  };
-
   useEffect(() => {
-    loadStatus();
+    refreshAuth();
     const params = new URLSearchParams(window.location.search);
     if (params.get("error") === "missing_google_env") {
       setBanner(
@@ -32,28 +20,17 @@ export default function SettingsPage() {
     } else if (params.get("connected") === "1") {
       setBanner("Google Account connected! Sheets & Calendar are now live.");
     }
-  }, []);
+  }, [refreshAuth]);
 
   const disconnectGoogle = async () => {
     await fetch("/api/auth/status", { method: "DELETE" });
-    loadStatus();
+    await refreshAuth();
   };
 
-  const addService = (e: React.FormEvent) => {
+  const handleAddService = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newName.trim()) return;
-    setServices((prev) => [
-      ...prev,
-      {
-        id: `svc-${Date.now()}`,
-        name: newName.trim(),
-        slug: newName.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-"),
-        description: newDesc.trim() || "Custom ATA Consulting service.",
-        defaultBillingType: "MONTHLY",
-        isActive: true,
-        onboardingSteps: ["Kickoff call booked", "Access collected", "Live"],
-      },
-    ]);
+    await addService(newName, newDesc);
     setNewName("");
     setNewDesc("");
   };
@@ -171,7 +148,7 @@ export default function SettingsPage() {
           </div>
 
           <form
-            onSubmit={addService}
+            onSubmit={handleAddService}
             className="pt-3 border-t border-[#3B6EFF]/15 space-y-3"
           >
             <div className="text-xs font-semibold text-white">

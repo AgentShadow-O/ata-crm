@@ -1,12 +1,10 @@
 "use client";
 
 import React, { useState } from "react";
-import { INITIAL_LEADS, LeadRecord } from "@/lib/demo-data";
+import { LeadRecord } from "@/lib/demo-data";
 import { LeadDrawer } from "@/components/LeadDrawer";
+import { DEFAULT_SHEET_URL, useCrm } from "@/components/CrmProvider";
 import { Phone, RefreshCw, Plus, Search, FileSpreadsheet } from "lucide-react";
-
-const DEFAULT_SHEET_URL =
-  "https://docs.google.com/spreadsheets/d/1GkKKKrl_nS70MdiEmxyA2uTx30_P6V-0G5T7uh2ZXlU/edit";
 
 const STATUS_STYLE: Record<LeadRecord["statusLabel"], string> = {
   booked: "bg-[#2B2416] text-[#FCD97B]",
@@ -19,7 +17,17 @@ const STATUS_STYLE: Record<LeadRecord["statusLabel"], string> = {
 type SmartView = "ALL" | "MOBILE" | "CALLBACK" | "BOOKED";
 
 export default function LeadsPage() {
-  const [leads, setLeads] = useState<LeadRecord[]>(INITIAL_LEADS);
+  const {
+    leads,
+    updateLead,
+    saveSyncedLeads,
+    sheetUrl,
+    setSheetUrl,
+    tabs,
+    setTabs,
+    selectedTab,
+    setSelectedTab,
+  } = useCrm();
   const [selectedLead, setSelectedLead] = useState<LeadRecord | null>(null);
   const [query, setQuery] = useState("");
   const [smartView, setSmartView] = useState<SmartView>("ALL");
@@ -32,7 +40,7 @@ export default function LeadsPage() {
     fetch("/api/sheets/tabs", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ sheetUrlOrId: DEFAULT_SHEET_URL }),
+      body: JSON.stringify({ sheetUrlOrId: sheetUrl || DEFAULT_SHEET_URL }),
     })
       .then((r) => r.json())
       .then((data) => {
@@ -48,20 +56,7 @@ export default function LeadsPage() {
       })
       .catch(() => {});
   }, []);
-  const [sheetUrl, setSheetUrl] = useState(DEFAULT_SHEET_URL);
-  const [tabs, setTabs] = useState<string[]>([
-    "Manchester",
-    "Salford",
-    "Stockport",
-    "Bolton",
-    "Rochdale",
-    "Bury",
-    "Oldham",
-    "Wigan",
-    "Trafford",
-    "Birmingham",
-  ]);
-  const [selectedTab, setSelectedTab] = useState("Manchester");
+
   const [syncing, setSyncing] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
@@ -109,8 +104,8 @@ export default function LeadsPage() {
       if (!res.ok) {
         notify(data.error || "Connect Google in Settings to sync live rows");
       } else if (data.leads?.length) {
-        setLeads(data.leads);
-        notify(`Synced ${data.imported} leads from "${selectedTab}"`);
+        await saveSyncedLeads(data.leads, data.spreadsheetId);
+        notify(`Synced & saved ${data.imported} leads from "${selectedTab}"`);
       } else {
         notify(`No data rows found in "${selectedTab}"`);
       }
@@ -142,12 +137,9 @@ export default function LeadsPage() {
     const nextStatus = outcome === "Booked" ? "booked" : "callback";
     const nextStage = outcome === "Booked" ? "CALL_BOOKED" : "ATTEMPTING";
 
-    setLeads((prev) =>
-      prev.map((l) =>
-        l.id === lead.id
-          ? { ...l, stage: nextStage, statusLabel: nextStatus }
-          : l
-      )
+    await updateLead(
+      { ...lead, stage: nextStage, statusLabel: nextStatus },
+      `Cold call outcome: ${outcome}`
     );
 
     // Attempt live write-back to Google Sheets if connected
@@ -410,9 +402,7 @@ export default function LeadsPage() {
         lead={selectedLead}
         onClose={() => setSelectedLead(null)}
         onUpdateLead={(updated) => {
-          setLeads((prev) =>
-            prev.map((l) => (l.id === updated.id ? updated : l))
-          );
+          updateLead(updated);
           setSelectedLead(updated);
         }}
         onNotify={notify}

@@ -1,25 +1,14 @@
 "use client";
 
-import React, { useState } from "react";
-import { INITIAL_CLIENTS, ClientOnboardingRecord } from "@/lib/demo-data";
+import React from "react";
+import { useCrm } from "@/components/CrmProvider";
 import { CheckCircle2, Circle, Sparkles } from "lucide-react";
 
 export default function OnboardingPage() {
-  const [clients, setClients] =
-    useState<ClientOnboardingRecord[]>(INITIAL_CLIENTS);
+  const { clients, toggleOnboardingTask } = useCrm();
 
   const toggleTask = (clientId: string, taskId: string) => {
-    setClients((prev) =>
-      prev.map((c) => {
-        if (c.id !== clientId) return c;
-        return {
-          ...c,
-          tasks: c.tasks.map((t) =>
-            t.id === taskId ? { ...t, completed: !t.completed } : t
-          ),
-        };
-      })
-    );
+    toggleOnboardingTask(clientId, taskId);
   };
 
   return (

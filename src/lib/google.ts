@@ -1,5 +1,6 @@
 import { google } from "googleapis";
 import { cookies } from "next/headers";
+import { prisma } from "@/lib/prisma";
 
 export const GOOGLE_COOKIE_NAME = "ata_google_tokens";
 
@@ -62,12 +63,32 @@ export function getGoogleAuthUrl(): string {
 export async function getStoredGoogleTokens(): Promise<StoredGoogleTokens | null> {
   const store = await cookies();
   const raw = store.get(GOOGLE_COOKIE_NAME)?.value;
-  if (!raw) return null;
-  try {
-    return JSON.parse(raw) as StoredGoogleTokens;
-  } catch {
-    return null;
+  if (raw) {
+    try {
+      const parsed = JSON.parse(raw) as StoredGoogleTokens;
+      if (parsed?.access_token) return parsed;
+    } catch {
+      // Fall through to DB lookup
+    }
   }
+
+  try {
+    const dbAccount = await prisma.googleAccount.findFirst({
+      orderBy: { updatedAt: "desc" },
+    });
+    if (dbAccount?.accessToken) {
+      return {
+        access_token: dbAccount.accessToken,
+        refresh_token: dbAccount.refreshToken ?? undefined,
+        expiry_date: dbAccount.expiresAt ? dbAccount.expiresAt * 1000 : undefined,
+        email: dbAccount.email,
+      };
+    }
+  } catch {
+    // DB optional in offline/demo mode
+  }
+
+  return null;
 }
 
 export function extractSpreadsheetId(input: string): string {

@@ -3,6 +3,7 @@
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
+import { useCrm } from "@/components/CrmProvider";
 import {
   Clock,
   ClipboardList,
@@ -27,18 +28,14 @@ const NAV_ITEMS = [
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
-  const [googleEmail, setGoogleEmail] = useState<string | null>(null);
+  const { googleAuth, refreshAuth } = useCrm();
+  const googleEmail = googleAuth.connected ? googleAuth.email : null;
   const [searchValue, setSearchValue] = useState("");
   const [showNotif, setShowNotif] = useState(false);
 
   useEffect(() => {
-    fetch("/api/auth/status")
-      .then((r) => r.json())
-      .then((d) => {
-        if (d.connected && d.email) setGoogleEmail(d.email);
-      })
-      .catch(() => {});
-  }, []);
+    refreshAuth();
+  }, [pathname, refreshAuth]);
 
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();

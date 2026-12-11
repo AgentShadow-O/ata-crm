@@ -1,7 +1,8 @@
 "use client";
 
-import React, { useState } from "react";
-import { INITIAL_LEADS, LeadRecord } from "@/lib/demo-data";
+import React from "react";
+import { LeadRecord } from "@/lib/demo-data";
+import { useCrm } from "@/components/CrmProvider";
 import { ArrowRight } from "lucide-react";
 
 const STAGES: { key: LeadRecord["stage"]; label: string; accent: string }[] = [
@@ -13,14 +14,21 @@ const STAGES: { key: LeadRecord["stage"]; label: string; accent: string }[] = [
 ];
 
 export default function PipelinePage() {
-  const [deals, setDeals] = useState<LeadRecord[]>(INITIAL_LEADS);
+  const { leads: deals, updateLead } = useCrm();
 
-  const moveNext = (id: string, currentStage: LeadRecord["stage"]) => {
-    const idx = STAGES.findIndex((s) => s.key === currentStage);
+  const moveNext = (deal: LeadRecord) => {
+    const idx = STAGES.findIndex((s) => s.key === deal.stage);
     if (idx === -1 || idx >= STAGES.length - 1) return;
     const nextStage = STAGES[idx + 1].key;
-    setDeals((prev) =>
-      prev.map((d) => (d.id === id ? { ...d, stage: nextStage } : d))
+    const nextStatus: LeadRecord["statusLabel"] =
+      nextStage === "CALL_BOOKED"
+        ? "booked"
+        : nextStage === "CLOSED_WON"
+          ? "onboarding"
+          : "callback";
+    updateLead(
+      { ...deal, stage: nextStage, statusLabel: nextStatus },
+      `Moved stage to ${STAGES[idx + 1].label}`
     );
   };
 
@@ -70,7 +78,7 @@ export default function PipelinePage() {
                       </span>
                       {stage.key !== "CLOSED_WON" && (
                         <button
-                          onClick={() => moveNext(deal.id, deal.stage)}
+                          onClick={() => moveNext(deal)}
                           className="p-1 rounded-md bg-[#141D36] text-[#60A5FA] hover:bg-[#3B6EFF] hover:text-white transition"
                           title="Advance stage"
                         >

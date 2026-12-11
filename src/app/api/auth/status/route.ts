@@ -4,6 +4,7 @@ import {
   GOOGLE_COOKIE_NAME,
   isGoogleOAuthConfigured,
 } from "@/lib/google";
+import { prisma } from "@/lib/prisma";
 
 export async function GET() {
   const tokens = await getStoredGoogleTokens();
@@ -15,6 +16,11 @@ export async function GET() {
 }
 
 export async function DELETE() {
+  try {
+    await prisma.googleAccount.deleteMany({});
+  } catch {
+    // Ignore DB errors in offline mode
+  }
   const res = NextResponse.json({ ok: true });
   res.cookies.delete(GOOGLE_COOKIE_NAME);
   return res;
