@@ -1,7 +1,7 @@
 # ATA Consulting CRM
 
 Vercel-hostable agency CRM for **ATA Consulting** featuring:
-- **Dark Obsidian + Space Blue (`#3B6EFF`) Bento UI**
+- **Warm Linen + Teal (`#2F6F6B`) Bento UI**
 - **Overview Command Center**: Active MRR, Active Clients, Sheet Leads, Day-60 AI Upsell Ready, Revenue Bar Chart, My Day (Google Calendar), and Services Breakdown
 - **Direct Google Sheets Cold-Call Sync**: Pull leads from your `HVAC UK Leads` sheet without re-entering data
 - **Client Onboarding & 60-Day Top-3 Sprint**: Tracks Top-3 achievement in 60 days and triggers the **AI Receptionist** upsell

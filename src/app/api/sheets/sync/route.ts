@@ -3,6 +3,7 @@ import {
   classifyUkOrUsPhone,
   extractSpreadsheetId,
   getStoredGoogleTokens,
+  quoteSheetName,
   readGoogleSheetTab,
   updateGoogleSheetCallOutcome,
 } from "@/lib/google";
@@ -47,6 +48,8 @@ function parseCsvRows(csv: string): string[][] {
   return rows;
 }
 
+export const maxDuration = 60;
+
 export async function POST(req: NextRequest) {
   try {
     const body = (await req.json()) as {
@@ -70,7 +73,7 @@ export async function POST(req: NextRequest) {
       rows = await readGoogleSheetTab(
         tokens,
         spreadsheetId,
-        `${body.tabName}!A1:AC1000`
+        `${quoteSheetName(body.tabName)}!A1:AC1000`
       );
     } else {
       // Fallback: works immediately on link-shared sheets without OAuth
@@ -78,7 +81,10 @@ export async function POST(req: NextRequest) {
       const csvUrl = `https://docs.google.com/spreadsheets/d/${spreadsheetId}/gviz/tq?tqx=out:csv&sheet=${encodeURIComponent(
         body.tabName
       )}`;
-      const csvRes = await fetch(csvUrl, { cache: "no-store" });
+      const csvRes = await fetch(csvUrl, {
+        cache: "no-store",
+        signal: AbortSignal.timeout(15_000),
+      });
       if (!csvRes.ok) {
         return NextResponse.json(
           {
@@ -127,7 +133,14 @@ export async function POST(req: NextRequest) {
           servicePitch: "Local SEO, AEO & GEO",
           customMrr: 1200,
           customSetupFee: 500,
-          stage: "SHEET_LEAD",
+          stage:
+            statusLabel === "booked"
+              ? "CALL_BOOKED"
+              : statusLabel === "callback"
+                ? "ATTEMPTING"
+                : statusLabel === "onboarding" || statusLabel === "top 3 hit"
+                  ? "CLOSED_WON"
+                  : "SHEET_LEAD",
           statusLabel,
           nextCallDate: row[28] || "Today",
           sheetTab: body.tabName,
@@ -168,6 +181,13 @@ export async function PATCH(req: NextRequest) {
         outcome: string;
         callDate: string;
       };
+
+    if (!sheetUrlOrId || !tabName || !Number.isInteger(rowNumber) || rowNumber < 1) {
+      return NextResponse.json(
+        { error: "sheetUrlOrId, tabName and a valid rowNumber are required" },
+        { status: 400 }
+      );
+    }
 
     const spreadsheetId = extractSpreadsheetId(sheetUrlOrId);
     await updateGoogleSheetCallOutcome(

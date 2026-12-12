@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useCrm } from "@/components/CrmProvider";
@@ -28,14 +28,59 @@ const NAV_ITEMS = [
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
-  const { googleAuth, refreshAuth } = useCrm();
+  const { googleAuth, clients, leads } = useCrm();
   const googleEmail = googleAuth.connected ? googleAuth.email : null;
   const [searchValue, setSearchValue] = useState("");
   const [showNotif, setShowNotif] = useState(false);
+  const notifRef = useRef<HTMLDivElement>(null);
+
+  // Close the alerts panel on navigation, outside click, or Escape.
+  useEffect(() => {
+    setShowNotif(false);
+  }, [pathname]);
 
   useEffect(() => {
-    refreshAuth();
-  }, [pathname, refreshAuth]);
+    if (!showNotif) return;
+    const onDown = (e: MouseEvent) => {
+      if (notifRef.current && !notifRef.current.contains(e.target as Node)) {
+        setShowNotif(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setShowNotif(false);
+    };
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [showNotif]);
+
+  // Alerts are derived from live CRM data (previously hard-coded text).
+  const alerts = useMemo(() => {
+    const list: { id: string; label: string; text: string; tone: "accent" | "danger" }[] = [];
+    clients
+      .filter((c) => c.status === "UPSELL_READY")
+      .forEach((c) =>
+        list.push({
+          id: `up-${c.id}`,
+          label: "Day-60 Upsell:",
+          text: `${c.companyName} is ready — pitch the AI Receptionist.`,
+          tone: "accent",
+        })
+      );
+    const callbacks = leads.filter((l) => l.statusLabel === "callback").length;
+    if (callbacks > 0) {
+      list.push({
+        id: "callbacks",
+        label: "Callbacks due:",
+        text: `${callbacks} lead${callbacks === 1 ? "" : "s"} waiting for a follow-up call.`,
+        tone: "danger",
+      });
+    }
+    return list;
+  }, [clients, leads]);
 
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -44,22 +89,19 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   };
 
   return (
-    <div className="min-h-screen flex bg-[#060813] text-[#F4F6FB] relative">
-      {/* Cosmic Starfield & Space Blue Nebula Background */}
-      <div className="starfield-bg" aria-hidden="true" />
-
+    <div className="min-h-screen flex bg-canvas text-ink relative">
       {/* Slim 68px Icon-Only Left Rail */}
-      <aside className="w-[68px] shrink-0 bg-[#090D1C]/95 backdrop-blur border-r border-[#3B6EFF]/15 flex flex-col items-center justify-between py-5 sticky top-0 h-screen z-20">
+      <aside className="w-[68px] shrink-0 bg-surface border-r border-line flex flex-col items-center justify-between py-5 sticky top-0 h-screen z-20">
         <div className="flex flex-col items-center gap-6">
           <Link
             href="/"
-            className="w-10 h-10 rounded-full bg-gradient-to-br from-[#3B6EFF] to-[#162447] border border-[#60A5FA]/50 flex items-center justify-center text-xs font-bold tracking-tight text-white shadow-[0_0_20px_rgba(59,110,255,0.4)]"
+            className="w-10 h-10 rounded-full bg-accent flex items-center justify-center text-xs font-bold tracking-tight text-white"
             title="ATA Consulting CRM"
           >
             ATA
           </Link>
 
-          <nav className="flex flex-col items-center gap-2.5">
+          <nav className="flex flex-col items-center gap-2.5" aria-label="Primary">
             {NAV_ITEMS.map((item) => {
               const Icon = item.icon;
               const active =
@@ -71,10 +113,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   key={item.href}
                   href={item.href}
                   title={item.label}
+                  aria-label={item.label}
+                  aria-current={active ? "page" : undefined}
                   className={
                     active
-                      ? "w-10 h-10 rounded-xl bg-white text-[#0B1021] flex items-center justify-center shadow-[0_0_16px_rgba(255,255,255,0.25)] transition"
-                      : "w-10 h-10 rounded-xl text-[#7C88A6] hover:text-white hover:bg-[#141D36] flex items-center justify-center transition"
+                      ? "w-10 h-10 rounded-xl bg-accent text-white flex items-center justify-center transition"
+                      : "w-10 h-10 rounded-xl text-muted hover:text-ink hover:bg-subtle flex items-center justify-center transition"
                   }
                 >
                   <Icon className="w-4 h-4" />
@@ -87,7 +131,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         <Link
           href="/settings"
           title={googleEmail ? `Connected: ${googleEmail}` : "Connect Google"}
-          className="w-10 h-10 rounded-xl text-[#7C88A6] hover:text-[#60A5FA] hover:bg-[#141D36] flex items-center justify-center transition"
+          aria-label={googleEmail ? `Connected: ${googleEmail}` : "Connect Google"}
+          className="w-10 h-10 rounded-xl text-muted hover:text-accent hover:bg-subtle flex items-center justify-center transition"
         >
           <Sparkles className="w-4 h-4" />
         </Link>
@@ -97,33 +142,34 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       <div className="flex-1 flex flex-col min-w-0 relative z-10">
         <header className="px-6 py-4 flex items-center justify-between gap-4 max-w-[1440px] mx-auto w-full">
           <div className="flex items-center gap-4 flex-1 max-w-xl">
-            <form onSubmit={handleSearchSubmit} className="relative flex-1 max-w-xs">
-              <Search className="w-4 h-4 text-[#7C88A6] absolute left-3.5 top-1/2 -translate-y-1/2" />
+            <form onSubmit={handleSearchSubmit} className="relative flex-1 max-w-xs" role="search">
+              <Search className="w-4 h-4 text-muted absolute left-3.5 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
                 value={searchValue}
                 onChange={(e) => setSearchValue(e.target.value)}
                 placeholder="Search leads, clients (Enter)..."
-                className="w-full bg-[#0E1426]/90 border border-[#3B6EFF]/20 rounded-full pl-9 pr-4 py-2 text-xs text-white placeholder-[#7C88A6] focus:outline-none focus:border-[#3B6EFF]"
+                aria-label="Search leads"
+                className="w-full bg-surface border border-line rounded-full pl-9 pr-4 py-2 text-xs text-ink focus:outline-none focus:border-accent"
               />
             </form>
-            <span className="hidden sm:inline text-xs text-[#8E9BB8]">
+            <span className="hidden sm:inline text-xs text-muted">
               ATA Consulting · Local SEO, AEO, GEO & AI
             </span>
           </div>
 
-          <div className="flex items-center gap-2.5 relative">
+          <div className="flex items-center gap-2.5 relative" ref={notifRef}>
             <Link
               href="/settings"
               className={`hidden md:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-medium border transition ${
                 googleEmail
-                  ? "bg-[#193524]/70 border-[#4ADE80]/30 text-[#6EE7A0]"
-                  : "bg-[#162447]/80 border-[#3B6EFF]/35 text-[#60A5FA] hover:bg-[#1D305E]"
+                  ? "bg-ok-soft border-ok/30 text-ok"
+                  : "bg-accent-soft border-accent/30 text-accent hover:bg-subtle"
               }`}
             >
               <span
                 className={`w-1.5 h-1.5 rounded-full ${
-                  googleEmail ? "bg-[#4ADE80]" : "bg-[#60A5FA]"
+                  googleEmail ? "bg-ok" : "bg-accent"
                 }`}
               />
               {googleEmail ? `Google: ${googleEmail}` : "Connect Google"}
@@ -132,29 +178,45 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <button
               type="button"
               onClick={() => setShowNotif((v) => !v)}
-              className="w-9 h-9 rounded-full bg-[#0E1426] border border-[#3B6EFF]/20 flex items-center justify-center text-[#A1AEC9] hover:text-white transition relative"
+              aria-expanded={showNotif}
+              aria-label="Notifications"
+              className="w-9 h-9 rounded-full bg-surface border border-line flex items-center justify-center text-muted hover:text-ink transition relative"
               title="Notifications"
             >
               <Bell className="w-4 h-4" />
-              <span className="w-2 h-2 rounded-full bg-[#3B6EFF] absolute top-1.5 right-2" />
+              {alerts.length > 0 && (
+                <span className="w-2 h-2 rounded-full bg-accent absolute top-1.5 right-2" />
+              )}
             </button>
 
             {showNotif && (
               <div className="absolute right-0 top-12 w-72 bento-card p-4 space-y-2.5 z-50 text-xs">
-                <div className="font-semibold text-white">Today&apos;s Alerts</div>
-                <div className="p-2.5 rounded-xl bg-[#090D1C] border border-[#3B6EFF]/20 text-[#D4DCF0]">
-                  <strong className="text-[#60A5FA]">Day-60 Upsell:</strong> Kool It Services hit #2 Maps — pitch AI Receptionist.
-                </div>
-                <div className="p-2.5 rounded-xl bg-[#090D1C] border border-[#3B6EFF]/20 text-[#D4DCF0]">
-                  <strong className="text-[#F08A6C]">10:30 AM Call:</strong> Manchester HAVC Ltd (Discovery).
-                </div>
+                <div className="font-semibold text-ink">Today&apos;s Alerts</div>
+                {alerts.length === 0 ? (
+                  <div className="p-2.5 rounded-xl bg-subtle text-muted">
+                    You&apos;re all caught up.
+                  </div>
+                ) : (
+                  alerts.map((a) => (
+                    <div
+                      key={a.id}
+                      className="p-2.5 rounded-xl bg-subtle border border-line text-ink"
+                    >
+                      <strong className={a.tone === "danger" ? "text-danger" : "text-accent"}>
+                        {a.label}
+                      </strong>{" "}
+                      {a.text}
+                    </div>
+                  ))
+                )}
               </div>
             )}
 
             <Link
               href="/settings"
-              className="w-9 h-9 rounded-full bg-[#3B6EFF] flex items-center justify-center text-xs font-semibold text-white shadow-[0_0_16px_rgba(59,110,255,0.45)]"
+              className="w-9 h-9 rounded-full bg-accent flex items-center justify-center text-xs font-semibold text-white"
               title="ATA Consulting"
+              aria-label="Account settings"
             >
               AC
             </Link>

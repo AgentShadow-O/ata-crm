@@ -9,9 +9,17 @@ async function scrapeTabsFromHtmlView(
   spreadsheetId: string
 ): Promise<{ title: string; sheetId: number }[]> {
   const url = `https://docs.google.com/spreadsheets/d/${spreadsheetId}/htmlview`;
-  const res = await fetch(url, { cache: "no-store" });
-  if (!res.ok) return [];
-  const html = await res.text();
+  let html = "";
+  try {
+    const res = await fetch(url, {
+      cache: "no-store",
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!res.ok) return [];
+    html = await res.text();
+  } catch {
+    return [];
+  }
 
   // Google Sheets htmlview embeds items.push({name: "...", pageUrl: "...", gid: "..."})
   const tabs: { title: string; sheetId: number }[] = [];
@@ -43,8 +51,12 @@ export async function POST(req: NextRequest) {
     const tokens = await getStoredGoogleTokens();
 
     if (tokens?.access_token) {
-      const tabs = await listSpreadsheetTabs(tokens, spreadsheetId);
-      return NextResponse.json({ spreadsheetId, mode: "oauth", tabs });
+      try {
+        const tabs = await listSpreadsheetTabs(tokens, spreadsheetId);
+        return NextResponse.json({ spreadsheetId, mode: "oauth", tabs });
+      } catch {
+        // Expired/revoked token or no access: fall back to the public view.
+      }
     }
 
     const htmlTabs = await scrapeTabsFromHtmlView(spreadsheetId);

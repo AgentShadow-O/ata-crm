@@ -7,6 +7,8 @@ import {
   LeadRecord,
 } from "@/lib/demo-data";
 
+export const dynamic = "force-dynamic";
+
 export async function GET() {
   try {
     const [dbServices, dbCompanies, dbClients] = await Promise.all([
@@ -14,7 +16,7 @@ export async function GET() {
       prisma.company.findMany({
         include: { contacts: true, deals: true },
         orderBy: { updatedAt: "desc" },
-        take: 250,
+        take: 1000,
       }),
       prisma.clientProfile.findMany({
         include: { company: { include: { contacts: true } }, tasks: true },
@@ -44,7 +46,7 @@ export async function GET() {
             const statusLabel: LeadRecord["statusLabel"] =
               stage === "CALL_BOOKED"
                 ? "booked"
-                : stage === "ATTEMPTING" || stage === "PROPOSAL"
+                : stage === "ATTEMPTING" || stage === "CONNECTED" || stage === "PROPOSAL"
                   ? "callback"
                   : stage === "CLOSED_WON"
                     ? "onboarding"

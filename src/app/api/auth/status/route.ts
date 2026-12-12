@@ -6,6 +6,8 @@ import {
 } from "@/lib/google";
 import { prisma } from "@/lib/prisma";
 
+export const dynamic = "force-dynamic";
+
 export async function GET() {
   const tokens = await getStoredGoogleTokens();
   return NextResponse.json({

@@ -2,6 +2,10 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { LeadRecord } from "@/lib/demo-data";
 
+export const maxDuration = 60;
+
+const MAX_LEADS = 1000;
+
 export async function POST(req: NextRequest) {
   try {
     const { leads, spreadsheetId } = (await req.json()) as {
@@ -12,7 +16,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "leads array required" }, { status: 400 });
     }
 
-    const slice = leads.slice(0, 150);
+    const slice = leads.slice(0, MAX_LEADS);
     const tabName = slice[0]?.sheetTab || "Manchester";
 
     // Single query to find already-saved companies in this tab
@@ -24,12 +28,30 @@ export async function POST(req: NextRequest) {
       existingCompanies.map((c) => [c.name.toLowerCase(), c.id])
     );
 
-    const toCreate = slice.filter(
-      (l) => !existingByName.has(l.companyName.toLowerCase())
-    );
+    // Skip companies already saved AND duplicate names inside this batch.
+    const seen = new Set<string>();
+    const toCreate = slice.filter((l) => {
+      const key = l.companyName.toLowerCase();
+      if (existingByName.has(key) || seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
 
-    // Process new companies in parallel batches of 15 (fast, <1s on Vercel)
-    const BATCH = 15;
+    // Keep sheet row numbers current for companies we already have.
+    const moved = slice.filter((l) => existingByName.has(l.companyName.toLowerCase()));
+    for (let i = 0; i < moved.length; i += 25) {
+      await Promise.all(
+        moved.slice(i, i + 25).map((l) =>
+          prisma.company.update({
+            where: { id: existingByName.get(l.companyName.toLowerCase())! },
+            data: { sheetRowNumber: l.sheetRow },
+          })
+        )
+      );
+    }
+
+    // Create new companies in parallel batches.
+    const BATCH = 25;
     for (let i = 0; i < toCreate.length; i += BATCH) {
       await Promise.all(
         toCreate.slice(i, i + BATCH).map((lead) =>
@@ -92,6 +114,15 @@ export async function PATCH(req: NextRequest) {
       return NextResponse.json({ error: "companyId required" }, { status: 400 });
     }
 
+    const company = await prisma.company.findUnique({
+      where: { id: companyId },
+      select: { id: true },
+    });
+    if (!company) {
+      // Demo / not-yet-saved lead: nothing to persist.
+      return NextResponse.json({ ok: true, persisted: false });
+    }
+
     const deal = await prisma.deal.findFirst({ where: { companyId } });
     if (deal) {
       await prisma.deal.update({
@@ -99,9 +130,46 @@ export async function PATCH(req: NextRequest) {
         data: {
           ...(stage ? { stage } : {}),
           ...(servicePitch ? { title: servicePitch } : {}),
-          ...(typeof customMrr === "number" ? { customMrr } : {}),
+          ...(typeof customMrr === "number" && Number.isFinite(customMrr)
+            ? { customMrr }
+            : {}),
+          ...(stage === "CLOSED_WON" ? { closedAt: new Date() } : {}),
         },
       });
+    }
+
+    // Winning a deal turns the company into an onboarding client.
+    if (stage === "CLOSED_WON") {
+      const existing = await prisma.clientProfile.findUnique({
+        where: { companyId },
+        select: { id: true },
+      });
+      if (!existing) {
+        const mrr =
+          typeof customMrr === "number" && Number.isFinite(customMrr)
+            ? customMrr
+            : (deal?.customMrr ?? 0);
+        const service = await prisma.service.findFirst({
+          where: { isActive: true },
+          orderBy: { createdAt: "asc" },
+        });
+        const steps = service?.onboardingSteps?.length
+          ? service.onboardingSteps
+          : ["Kickoff call booked", "Access collected", "Live"];
+        await prisma.clientProfile.create({
+          data: {
+            companyId,
+            monthlyRetainer: mrr,
+            status: "ONBOARDING",
+            tasks: {
+              create: steps.map((title) => ({
+                title,
+                serviceName: service?.name,
+              })),
+            },
+          },
+        });
+      }
     }
 
     if (note) {

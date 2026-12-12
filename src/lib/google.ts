@@ -41,10 +41,23 @@ export async function getValidGoogleAuth(tokens: StoredGoogleTokens) {
     tokens.expiry_date <= Date.now() + 60_000
   ) {
     const { credentials } = await auth.refreshAccessToken();
-    auth.setCredentials({
-      ...tokens,
-      ...credentials,
-    });
+    const merged = { ...tokens, ...credentials };
+    auth.setCredentials(merged);
+    if (tokens.email && merged.access_token) {
+      try {
+        await prisma.googleAccount.update({
+          where: { email: tokens.email },
+          data: {
+            accessToken: merged.access_token,
+            expiresAt: merged.expiry_date
+              ? Math.floor(merged.expiry_date / 1000)
+              : null,
+          },
+        });
+      } catch {
+        // DB optional; the refresh still works for this request
+      }
+    }
   }
   return auth;
 }
@@ -68,7 +81,29 @@ export async function getStoredGoogleTokens(): Promise<StoredGoogleTokens | null
   if (raw) {
     try {
       const parsed = JSON.parse(raw) as StoredGoogleTokens;
-      if (parsed?.access_token) return parsed;
+      if (parsed?.access_token) {
+        const stale =
+          parsed.expiry_date && parsed.expiry_date <= Date.now() + 60_000;
+        if (stale && parsed.email) {
+          try {
+            const fresh = await prisma.googleAccount.findUnique({
+              where: { email: parsed.email },
+            });
+            const freshExpiry = fresh?.expiresAt ? fresh.expiresAt * 1000 : 0;
+            if (fresh?.accessToken && freshExpiry > (parsed.expiry_date ?? 0)) {
+              return {
+                access_token: fresh.accessToken,
+                refresh_token: fresh.refreshToken ?? parsed.refresh_token,
+                expiry_date: freshExpiry,
+                email: fresh.email,
+              };
+            }
+          } catch {
+            // fall through to cookie copy
+          }
+        }
+        return parsed;
+      }
     } catch {
       // Fall through to DB lookup
     }
@@ -91,6 +126,10 @@ export async function getStoredGoogleTokens(): Promise<StoredGoogleTokens | null
   }
 
   return null;
+}
+
+export function quoteSheetName(name: string): string {
+  return `'${name.replace(/'/g, "''")}'`;
 }
 
 export function extractSpreadsheetId(input: string): string {
@@ -170,7 +209,7 @@ export async function updateGoogleSheetCallOutcome(
   // Update Column AB (Status) and Column AC (Call date) in the 29-column layout
   await sheets.spreadsheets.values.update({
     spreadsheetId,
-    range: `${tabName}!AB${rowNumber}:AC${rowNumber}`,
+    range: `${quoteSheetName(tabName)}!AB${rowNumber}:AC${rowNumber}`,
     valueInputOption: "USER_ENTERED",
     requestBody: {
       values: [[outcome, callDate]],
@@ -202,7 +241,7 @@ export async function listGoogleCalendarEvents(
     calendarId: "primary",
     timeMin: options?.timeMin ?? startOfMonth.toISOString(),
     timeMax: options?.timeMax ?? defaultMax.toISOString(),
-    maxResults: 100,
+    maxResults: 250,
     singleEvents: true,
     orderBy: "startTime",
   });

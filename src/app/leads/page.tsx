@@ -1,22 +1,47 @@
 "use client";
 
-import React, { useState } from "react";
+import React, {
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { useSearchParams } from "next/navigation";
 import { LeadRecord } from "@/lib/demo-data";
 import { LeadDrawer } from "@/components/LeadDrawer";
 import { DEFAULT_SHEET_URL, useCrm } from "@/components/CrmProvider";
 import { Phone, RefreshCw, Plus, Search, FileSpreadsheet } from "lucide-react";
 
 const STATUS_STYLE: Record<LeadRecord["statusLabel"], string> = {
-  booked: "bg-[#2B2416] text-[#FCD97B]",
-  "top 3 hit": "bg-[#193524] text-[#6EE7A0]",
-  onboarding: "bg-[#381E1A] text-[#F08A6C]",
-  callback: "bg-[#162447] text-[#60A5FA]",
-  "sheet lead": "bg-[#141D36] text-[#D4DCF0]",
+  booked: "bg-warn-soft text-warn",
+  "top 3 hit": "bg-ok-soft text-ok",
+  onboarding: "bg-danger-soft text-danger",
+  callback: "bg-accent-soft text-accent",
+  "sheet lead": "bg-subtle text-muted",
 };
 
 type SmartView = "ALL" | "MOBILE" | "CALLBACK" | "BOOKED";
 
+const PAGE_SIZE = 50;
+
+function tabTitlesFrom(data: { tabs?: { title: string }[] }): string[] {
+  return (data.tabs ?? [])
+    .map((t) => t.title)
+    .filter((t) => t.toLowerCase() !== "list");
+}
+
 export default function LeadsPage() {
+  // useSearchParams needs a Suspense boundary for static prerendering.
+  return (
+    <Suspense fallback={null}>
+      <LeadsView />
+    </Suspense>
+  );
+}
+
+function LeadsView() {
   const {
     leads,
     updateLead,
@@ -25,45 +50,67 @@ export default function LeadsPage() {
     setSheetUrl,
     tabs,
     setTabs,
+    tabsLoaded,
+    setTabsLoaded,
     selectedTab,
     setSelectedTab,
   } = useCrm();
+  const searchParams = useSearchParams();
+  const urlQuery = searchParams.get("q") ?? "";
+
   const [selectedLead, setSelectedLead] = useState<LeadRecord | null>(null);
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useState(urlQuery);
   const [smartView, setSmartView] = useState<SmartView>("ALL");
+  const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
+  const [syncing, setSyncing] = useState(false);
+  const [toast, setToast] = useState<string | null>(null);
+  const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  React.useEffect(() => {
-    const qParam = new URLSearchParams(window.location.search).get("q");
-    if (qParam) setQuery(qParam);
+  // Header search (?q=...) stays in sync even when already on this page.
+  useEffect(() => {
+    setQuery(urlQuery);
+  }, [urlQuery]);
 
-    // Auto-discover all tabs from the linked Google Sheet on load
+  // Reset the window whenever the result set changes.
+  useEffect(() => {
+    setVisibleCount(PAGE_SIZE);
+  }, [query, smartView, leads]);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimer.current) clearTimeout(toastTimer.current);
+    };
+  }, []);
+
+  const notify = useCallback((msg: string) => {
+    setToast(msg);
+    if (toastTimer.current) clearTimeout(toastTimer.current);
+    toastTimer.current = setTimeout(() => setToast(null), 2800);
+  }, []);
+
+  // Auto-discover tabs from the linked sheet once per session (not on every visit).
+  useEffect(() => {
+    if (tabsLoaded) return;
+    const controller = new AbortController();
     fetch("/api/sheets/tabs", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ sheetUrlOrId: sheetUrl || DEFAULT_SHEET_URL }),
+      signal: controller.signal,
     })
       .then((r) => r.json())
       .then((data) => {
-        if (data.tabs?.length) {
-          const titles = data.tabs
-            .map((t: { title: string }) => t.title)
-            .filter((t: string) => t.toLowerCase() !== "list");
-          if (titles.length) {
-            setTabs(titles);
-            if (!titles.includes(selectedTab)) setSelectedTab(titles[0]);
-          }
+        const titles = tabTitlesFrom(data);
+        if (titles.length) {
+          setTabs(titles);
+          if (!titles.includes(selectedTab)) setSelectedTab(titles[0]);
+          setTabsLoaded(true);
         }
       })
       .catch(() => {});
-  }, []);
-
-  const [syncing, setSyncing] = useState(false);
-  const [toast, setToast] = useState<string | null>(null);
-
-  const notify = (msg: string) => {
-    setToast(msg);
-    setTimeout(() => setToast(null), 2800);
-  };
+    return () => controller.abort();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tabsLoaded]);
 
   const loadTabs = async () => {
     setSyncing(true);
@@ -71,19 +118,20 @@ export default function LeadsPage() {
       const res = await fetch("/api/sheets/tabs", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ sheetUrlOrId: sheetUrl }),
+        body: JSON.stringify({ sheetUrlOrId: sheetUrl || DEFAULT_SHEET_URL }),
       });
       const data = await res.json();
       if (!res.ok) {
         notify(data.error || "Connect Google in Settings first");
-      } else if (data.tabs?.length) {
-        const titles = data.tabs
-          .map((t: { title: string }) => t.title)
-          .filter((t: string) => t.toLowerCase() !== "list");
+      } else {
+        const titles = tabTitlesFrom(data);
         if (titles.length) {
           setTabs(titles);
+          setTabsLoaded(true);
           if (!titles.includes(selectedTab)) setSelectedTab(titles[0]);
           notify(`Loaded ${titles.length} city tabs from Google Sheets`);
+        } else {
+          notify("No tabs found in that sheet");
         }
       }
     } catch {
@@ -100,7 +148,7 @@ export default function LeadsPage() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          sheetUrlOrId: sheetUrl,
+          sheetUrlOrId: sheetUrl || DEFAULT_SHEET_URL,
           tabName: selectedTab,
         }),
       });
@@ -108,8 +156,9 @@ export default function LeadsPage() {
       if (!res.ok) {
         notify(data.error || "Connect Google in Settings to sync live rows");
       } else if (data.leads?.length) {
-        await saveSyncedLeads(data.leads, data.spreadsheetId);
-        notify(`Synced & saved ${data.imported} leads from "${selectedTab}"`);
+        // Rows show instantly; saving to the DB continues in the background.
+        void saveSyncedLeads(data.leads, data.spreadsheetId);
+        notify(`Synced ${data.imported} leads from "${selectedTab}"`);
       } else {
         notify(`No data rows found in "${selectedTab}"`);
       }
@@ -120,19 +169,34 @@ export default function LeadsPage() {
     }
   };
 
-  const filtered = leads.filter((l) => {
-    const q = query.toLowerCase();
-    const matchesQ =
-      !q ||
-      l.companyName.toLowerCase().includes(q) ||
-      l.ownerName.toLowerCase().includes(q) ||
-      l.phone.includes(q);
-    if (!matchesQ) return false;
-    if (smartView === "MOBILE") return l.phoneType === "MOBILE_WHATSAPP";
-    if (smartView === "CALLBACK") return l.statusLabel === "callback";
-    if (smartView === "BOOKED") return l.statusLabel === "booked";
-    return true;
-  });
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return leads.filter((l) => {
+      const matchesQ =
+        !q ||
+        l.companyName.toLowerCase().includes(q) ||
+        l.ownerName.toLowerCase().includes(q) ||
+        l.phone.toLowerCase().includes(q);
+      if (!matchesQ) return false;
+      if (smartView === "MOBILE") return l.phoneType === "MOBILE_WHATSAPP";
+      if (smartView === "CALLBACK") return l.statusLabel === "callback";
+      if (smartView === "BOOKED") return l.statusLabel === "booked";
+      return true;
+    });
+  }, [leads, query, smartView]);
+
+  // One pass for all four KPI tiles instead of four filters per render.
+  const kpis = useMemo(() => {
+    let callbacks = 0;
+    let booked = 0;
+    let mobile = 0;
+    for (const l of leads) {
+      if (l.statusLabel === "callback") callbacks++;
+      else if (l.statusLabel === "booked") booked++;
+      if (l.phoneType === "MOBILE_WHATSAPP") mobile++;
+    }
+    return { callbacks, booked, mobile };
+  }, [leads]);
 
   const handleCallOutcome = async (
     lead: LeadRecord,
@@ -141,7 +205,7 @@ export default function LeadsPage() {
     const nextStatus = outcome === "Booked" ? "booked" : "callback";
     const nextStage = outcome === "Booked" ? "CALL_BOOKED" : "ATTEMPTING";
 
-    await updateLead(
+    void updateLead(
       { ...lead, stage: nextStage, statusLabel: nextStatus },
       `Cold call outcome: ${outcome}`
     );
@@ -152,7 +216,7 @@ export default function LeadsPage() {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          sheetUrlOrId: sheetUrl,
+          sheetUrlOrId: sheetUrl || DEFAULT_SHEET_URL,
           tabName: lead.sheetTab,
           rowNumber: lead.sheetRow,
           outcome,
@@ -169,14 +233,16 @@ export default function LeadsPage() {
     notify(`Logged "${outcome}" in CRM (connect Google for live sheet write-back)`);
   };
 
+  const visible = filtered.slice(0, visibleCount);
+
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-white">
+          <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-ink">
             Cold Call & Google Sheets Sync
           </h1>
-          <p className="text-xs text-[#8E9BB8] mt-1">
+          <p className="text-xs text-muted mt-1">
             Pull leads straight from your Google Sheets without re-entering data.
           </p>
         </div>
@@ -184,25 +250,30 @@ export default function LeadsPage() {
 
       {/* Live Google Sheet Connector Bar */}
       <div className="bento-card p-4 flex flex-wrap items-center gap-3">
-        <FileSpreadsheet className="w-4 h-4 text-[#60A5FA] shrink-0" />
+        <FileSpreadsheet className="w-4 h-4 text-accent shrink-0" />
         <input
           value={sheetUrl}
           onChange={(e) => setSheetUrl(e.target.value)}
           placeholder="Paste Google Sheet URL..."
-          className="flex-1 min-w-[220px] bg-[#060813] border border-[#3B6EFF]/25 rounded-xl px-3 py-2 text-xs text-white placeholder-[#7C88A6] focus:outline-none focus:border-[#3B6EFF]"
+          aria-label="Google Sheet URL"
+          className="flex-1 min-w-[220px] bg-surface border border-line rounded-xl px-3 py-2 text-xs text-ink focus:outline-none focus:border-accent"
         />
         <button
           onClick={loadTabs}
           disabled={syncing}
-          className="px-3 py-2 rounded-xl bg-[#141D36] border border-[#3B6EFF]/30 text-xs text-[#60A5FA] hover:bg-[#1B2747] transition"
+          className="px-3 py-2 rounded-xl bg-subtle border border-line text-xs text-accent hover:bg-accent-soft transition disabled:opacity-60"
         >
           Load Tabs
         </button>
         <select
           value={selectedTab}
           onChange={(e) => setSelectedTab(e.target.value)}
-          className="bg-[#060813] border border-[#3B6EFF]/25 rounded-xl px-3 py-2 text-xs text-white"
+          aria-label="Sheet tab"
+          className="bg-surface border border-line rounded-xl px-3 py-2 text-xs text-ink"
         >
+          {!tabs.includes(selectedTab) && (
+            <option value={selectedTab}>{selectedTab}</option>
+          )}
           {tabs.map((t) => (
             <option key={t} value={t}>
               {t}
@@ -212,66 +283,66 @@ export default function LeadsPage() {
         <button
           onClick={syncSheetTab}
           disabled={syncing}
-          className="px-4 py-2 rounded-xl bg-[#3B6EFF] text-white text-xs font-semibold hover:bg-[#2E5CE6] flex items-center gap-1.5 transition"
+          className="px-4 py-2 rounded-xl bg-accent text-white text-xs font-semibold hover:bg-accent-hover flex items-center gap-1.5 transition disabled:opacity-60"
         >
           <RefreshCw className={`w-3.5 h-3.5 ${syncing ? "animate-spin" : ""}`} />
-          Sync Sheet
+          {syncing ? "Syncing..." : "Sync Sheet"}
         </button>
       </div>
 
       {/* 4 Colored Top-Strip KPI Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="bento-card overflow-hidden">
-          <div className="bg-[#3B6EFF] text-white px-4 py-2 text-xs font-semibold">
+          <div className="bg-accent text-white px-4 py-2 text-xs font-semibold">
             Sheet Leads (Synced)
           </div>
           <div className="p-4 flex items-center gap-3">
-            <span className="text-3xl font-bold font-mono-num text-white">
+            <span className="text-3xl font-bold font-mono-num text-ink">
               {leads.length}
             </span>
-            <span className="px-2 py-0.5 rounded-full bg-[#162447] text-[#60A5FA] text-[10px] font-semibold">
+            <span className="px-2 py-0.5 rounded-full bg-accent-soft text-accent text-[10px] font-semibold">
               {selectedTab}
             </span>
           </div>
         </div>
 
         <div className="bento-card overflow-hidden">
-          <div className="bg-[#F08A6C] text-[#0B1021] px-4 py-2 text-xs font-semibold">
+          <div className="bg-danger text-white px-4 py-2 text-xs font-semibold">
             Callbacks Due
           </div>
           <div className="p-4 flex items-center gap-3">
-            <span className="text-3xl font-bold font-mono-num text-white">
-              {leads.filter((l) => l.statusLabel === "callback").length}
+            <span className="text-3xl font-bold font-mono-num text-ink">
+              {kpis.callbacks}
             </span>
-            <span className="px-2 py-0.5 rounded-full bg-[#3B1B1D] text-[#F87171] text-[10px] font-semibold">
+            <span className="px-2 py-0.5 rounded-full bg-danger-soft text-danger text-[10px] font-semibold">
               Follow up
             </span>
           </div>
         </div>
 
         <div className="bento-card overflow-hidden">
-          <div className="bg-[#FCD97B] text-[#0B1021] px-4 py-2 text-xs font-semibold">
+          <div className="bg-warn-bar text-ink px-4 py-2 text-xs font-semibold">
             Calls Booked
           </div>
           <div className="p-4 flex items-center gap-3">
-            <span className="text-3xl font-bold font-mono-num text-white">
-              {leads.filter((l) => l.statusLabel === "booked").length}
+            <span className="text-3xl font-bold font-mono-num text-ink">
+              {kpis.booked}
             </span>
-            <span className="px-2 py-0.5 rounded-full bg-[#193524] text-[#4ADE80] text-[10px] font-semibold">
+            <span className="px-2 py-0.5 rounded-full bg-ok-soft text-ok text-[10px] font-semibold">
               Google Cal
             </span>
           </div>
         </div>
 
         <div className="bento-card overflow-hidden">
-          <div className="bg-[#6EE7A0] text-[#0B1021] px-4 py-2 text-xs font-semibold">
+          <div className="bg-ok text-white px-4 py-2 text-xs font-semibold">
             Mobile Verified
           </div>
           <div className="p-4 flex items-center gap-3">
-            <span className="text-3xl font-bold font-mono-num text-white">
-              {leads.filter((l) => l.phoneType === "MOBILE_WHATSAPP").length}
+            <span className="text-3xl font-bold font-mono-num text-ink">
+              {kpis.mobile}
             </span>
-            <span className="px-2 py-0.5 rounded-full bg-[#193524] text-[#4ADE80] text-[10px] font-semibold">
+            <span className="px-2 py-0.5 rounded-full bg-ok-soft text-ok text-[10px] font-semibold">
               Direct Dial
             </span>
           </div>
@@ -292,10 +363,11 @@ export default function LeadsPage() {
             <button
               key={key}
               onClick={() => setSmartView(key)}
+              aria-pressed={smartView === key}
               className={
                 smartView === key
-                  ? "px-3 py-1.5 rounded-full bg-[#3B6EFF] text-white text-xs font-medium"
-                  : "px-3 py-1.5 rounded-full bg-[#0E1426] border border-[#3B6EFF]/20 text-[#A1AEC9] text-xs hover:text-white"
+                  ? "px-3 py-1.5 rounded-full bg-accent text-white text-xs font-medium"
+                  : "px-3 py-1.5 rounded-full bg-surface border border-line text-muted text-xs hover:text-ink hover:bg-subtle"
               }
             >
               {label}
@@ -305,17 +377,19 @@ export default function LeadsPage() {
 
         <div className="flex items-center gap-2">
           <div className="relative">
-            <Search className="w-3.5 h-3.5 text-[#7C88A6] absolute left-3 top-1/2 -translate-y-1/2" />
+            <Search className="w-3.5 h-3.5 text-muted absolute left-3 top-1/2 -translate-y-1/2" />
             <input
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="Filter leads..."
-              className="bg-[#0E1426] border border-[#3B6EFF]/20 rounded-xl pl-8 pr-3.5 py-2 text-xs text-white placeholder-[#7C88A6] w-48 focus:outline-none focus:border-[#3B6EFF]"
+              aria-label="Filter leads"
+              className="bg-surface border border-line rounded-xl pl-8 pr-3.5 py-2 text-xs text-ink w-48 focus:outline-none focus:border-accent"
             />
           </div>
           <button
-            onClick={() => setSelectedLead(leads[0] ?? null)}
-            className="px-4 py-2 rounded-xl bg-white text-[#0B1021] text-xs font-semibold hover:bg-[#E2E8F0] flex items-center gap-1.5"
+            onClick={() => setSelectedLead(filtered[0] ?? null)}
+            disabled={filtered.length === 0}
+            className="px-4 py-2 rounded-xl bg-accent text-white text-xs font-semibold hover:bg-accent-hover flex items-center gap-1.5 disabled:opacity-50"
           >
             <Plus className="w-3.5 h-3.5" />
             Inspect Lead
@@ -327,7 +401,7 @@ export default function LeadsPage() {
       <div className="bento-card overflow-x-auto">
         <table className="w-full text-left border-collapse text-xs">
           <thead>
-            <tr className="border-b border-[#3B6EFF]/15 text-[#7C88A6] uppercase tracking-wider text-[10px]">
+            <tr className="border-b border-line text-muted uppercase tracking-wider text-[10px]">
               <th className="py-3.5 px-4">Company & Row</th>
               <th className="py-3.5 px-4">Owner / Phone</th>
               <th className="py-3.5 px-4">Service Pitch</th>
@@ -336,31 +410,27 @@ export default function LeadsPage() {
               <th className="py-3.5 px-4">1-Click Cold Call</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-[#3B6EFF]/10">
-            {filtered.map((lead) => (
+          <tbody className="divide-y divide-line">
+            {visible.map((lead) => (
               <tr
                 key={lead.id}
                 onClick={() => setSelectedLead(lead)}
-                className="hover:bg-[#141D36]/70 transition cursor-pointer"
+                className="hover:bg-subtle transition cursor-pointer"
               >
                 <td className="py-3.5 px-4">
-                  <div className="font-medium text-white">
-                    {lead.companyName}
-                  </div>
-                  <div className="text-[11px] text-[#7C88A6]">
+                  <div className="font-medium text-ink">{lead.companyName}</div>
+                  <div className="text-[11px] text-muted">
                     {lead.sheetTab} · Row {lead.sheetRow}
                   </div>
                 </td>
                 <td className="py-3.5 px-4">
-                  <div className="text-[#D4DCF0]">{lead.ownerName}</div>
-                  <div className="text-[11px] text-[#7C88A6] font-mono-num">
+                  <div className="text-ink">{lead.ownerName}</div>
+                  <div className="text-[11px] text-muted font-mono-num">
                     {lead.phone}
                   </div>
                 </td>
-                <td className="py-3.5 px-4 text-[#A1AEC9]">
-                  {lead.servicePitch}
-                </td>
-                <td className="py-3.5 px-4 font-mono-num text-white">
+                <td className="py-3.5 px-4 text-muted">{lead.servicePitch}</td>
+                <td className="py-3.5 px-4 font-mono-num text-ink">
                   £{lead.customMrr.toLocaleString()}/mo
                 </td>
                 <td className="py-3.5 px-4">
@@ -370,34 +440,31 @@ export default function LeadsPage() {
                     {lead.statusLabel}
                   </span>
                 </td>
-                <td
-                  className="py-3.5 px-4"
-                  onClick={(e) => e.stopPropagation()}
-                >
+                <td className="py-3.5 px-4" onClick={(e) => e.stopPropagation()}>
                   <div className="flex items-center gap-1.5 whitespace-nowrap">
                     {lead.phone && lead.phone !== "Not listed" ? (
                       <a
                         href={`tel:${lead.phone.replace(/\s+/g, "")}`}
-                        className="px-2.5 py-1 rounded-lg bg-[#141D36] text-[#D4DCF0] hover:text-white flex items-center gap-1"
+                        className="px-2.5 py-1 rounded-lg bg-subtle text-ink hover:bg-accent-soft flex items-center gap-1"
                       >
-                        <Phone className="w-3 h-3 text-[#60A5FA]" />
+                        <Phone className="w-3 h-3 text-accent" />
                         Call
                       </a>
                     ) : (
-                      <span className="px-2.5 py-1 rounded-lg bg-[#141D36]/50 text-[#52525B] flex items-center gap-1 cursor-not-allowed">
+                      <span className="px-2.5 py-1 rounded-lg bg-subtle text-muted flex items-center gap-1 cursor-not-allowed">
                         <Phone className="w-3 h-3" />
                         No #
                       </span>
                     )}
                     <button
                       onClick={() => handleCallOutcome(lead, "Callback")}
-                      className="px-2.5 py-1 rounded-lg bg-[#090D1C] border border-[#3B6EFF]/25 text-[#A1AEC9] hover:text-white"
+                      className="px-2.5 py-1 rounded-lg bg-surface border border-line text-muted hover:text-ink hover:bg-subtle"
                     >
                       Callback
                     </button>
                     <button
                       onClick={() => handleCallOutcome(lead, "Booked")}
-                      className="px-2.5 py-1 rounded-lg bg-[#3B6EFF] text-white font-medium hover:bg-[#2E5CE6]"
+                      className="px-2.5 py-1 rounded-lg bg-accent text-white font-medium hover:bg-accent-hover"
                     >
                       Book Call
                     </button>
@@ -405,22 +472,46 @@ export default function LeadsPage() {
                 </td>
               </tr>
             ))}
+            {filtered.length === 0 && (
+              <tr>
+                <td colSpan={6} className="py-10 text-center text-muted">
+                  No leads match this view.
+                </td>
+              </tr>
+            )}
           </tbody>
         </table>
       </div>
 
+      {filtered.length > visibleCount && (
+        <div className="flex items-center justify-center gap-3 text-xs text-muted">
+          <span>
+            Showing {visibleCount} of {filtered.length}
+          </span>
+          <button
+            onClick={() => setVisibleCount((c) => c + PAGE_SIZE)}
+            className="px-3 py-1.5 rounded-xl bg-surface border border-line text-accent hover:bg-accent-soft"
+          >
+            Show {Math.min(PAGE_SIZE, filtered.length - visibleCount)} more
+          </button>
+        </div>
+      )}
+
       <LeadDrawer
         lead={selectedLead}
         onClose={() => setSelectedLead(null)}
-        onUpdateLead={(updated) => {
-          updateLead(updated);
+        onUpdateLead={(updated, note) => {
+          void updateLead(updated, note);
           setSelectedLead(updated);
         }}
         onNotify={notify}
       />
 
       {toast && (
-        <div className="fixed bottom-5 right-5 z-50 bg-white text-[#0B1021] px-4 py-2.5 rounded-xl text-xs font-semibold shadow-xl">
+        <div
+          role="status"
+          className="fixed bottom-5 right-5 z-[60] bg-ink text-white px-4 py-2.5 rounded-xl text-xs font-semibold shadow-md"
+        >
           {toast}
         </div>
       )}

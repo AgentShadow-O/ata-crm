@@ -2,69 +2,72 @@
 @tailwind components;
 @tailwind utilities;
 
+/* Warm Linen + Teal */
 :root {
-  --bg-space: #060813;
-  --bg-rail: #090D1C;
-  --bg-card: #0E1426;
-  --border-space: rgba(96, 165, 250, 0.18);
-  --space-blue: #3B6EFF;
-  --space-glow: #60A5FA;
+  --canvas: #FAF7F2;
+  --surface: #FFFFFF;
+  --subtle: #F3EEE4;
+  --line: #E6DFD1;
+  --ink: #26221D;
+  --muted: #6B6459;
+  --accent: #2F6F6B;
+  --accent-hover: #255A57;
+}
+
+html {
+  background-color: var(--canvas);
 }
 
 body {
-  background-color: var(--bg-space);
-  color: #F4F6FB;
+  background-color: var(--canvas);
+  color: var(--ink);
   font-family: 'SF Pro Display', 'Segoe UI', system-ui, -apple-system, sans-serif;
   -webkit-font-smoothing: antialiased;
   overflow-x: hidden;
 }
 
-/* Cosmic Starfield & Space Blue Nebula */
-.starfield-bg {
-  position: fixed;
-  inset: 0;
-  pointer-events: none;
-  z-index: 0;
-  background-image:
-    radial-gradient(ellipse 85% 55% at 12% -10%, rgba(59, 110, 255, 0.24), transparent 60%),
-    radial-gradient(ellipse 70% 50% at 90% 95%, rgba(37, 99, 235, 0.20), transparent 55%),
-    radial-gradient(ellipse 40% 35% at 65% 25%, rgba(96, 165, 250, 0.08), transparent 60%),
-    radial-gradient(1.5px 1.5px at 8% 14%, rgba(255, 255, 255, 0.85), transparent),
-    radial-gradient(1px 1px at 16% 32%, rgba(147, 197, 253, 0.75), transparent),
-    radial-gradient(2px 2px at 24% 8%, rgba(255, 255, 255, 0.80), transparent),
-    radial-gradient(1px 1px at 33% 26%, rgba(191, 219, 254, 0.65), transparent),
-    radial-gradient(1.5px 1.5px at 42% 11%, rgba(255, 255, 255, 0.75), transparent),
-    radial-gradient(1px 1px at 51% 22%, rgba(147, 197, 253, 0.70), transparent),
-    radial-gradient(2px 2px at 59% 7%, rgba(96, 165, 250, 0.85), transparent),
-    radial-gradient(1px 1px at 68% 19%, rgba(255, 255, 255, 0.70), transparent),
-    radial-gradient(1.5px 1.5px at 77% 12%, rgba(255, 255, 255, 0.85), transparent),
-    radial-gradient(1px 1px at 84% 28%, rgba(147, 197, 253, 0.65), transparent),
-    radial-gradient(2px 2px at 93% 15%, rgba(255, 255, 255, 0.80), transparent),
-    radial-gradient(1px 1px at 11% 58%, rgba(255, 255, 255, 0.65), transparent),
-    radial-gradient(1.5px 1.5px at 22% 74%, rgba(147, 197, 253, 0.75), transparent),
-    radial-gradient(1px 1px at 37% 84%, rgba(255, 255, 255, 0.70), transparent),
-    radial-gradient(2px 2px at 48% 66%, rgba(96, 165, 250, 0.75), transparent),
-    radial-gradient(1px 1px at 62% 79%, rgba(255, 255, 255, 0.65), transparent),
-    radial-gradient(1.5px 1.5px at 74% 91%, rgba(147, 197, 253, 0.80), transparent),
-    radial-gradient(1px 1px at 87% 69%, rgba(255, 255, 255, 0.70), transparent),
-    radial-gradient(2px 2px at 95% 84%, rgba(96, 165, 250, 0.80), transparent);
+::selection {
+  background: rgba(47, 111, 107, 0.22);
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+input::placeholder {
+  color: var(--muted);
+  opacity: 0.7;
+}
+
+select,
+input[type="date"],
+input[type="time"] {
+  color-scheme: light;
 }
 
 .font-mono-num {
   font-variant-numeric: tabular-nums;
 }
 
+/* Cards: flat, no blur / heavy shadows -> cheap to paint, no scroll lag */
 .bento-card {
-  background: rgba(14, 20, 38, 0.86);
-  backdrop-filter: blur(12px);
-  border: 1px solid var(--border-space);
+  background: var(--surface);
+  border: 1px solid var(--line);
   border-radius: 20px;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 8px 24px rgba(0, 0, 0, 0.25);
+  box-shadow: 0 1px 2px rgba(38, 34, 29, 0.04);
 }
 
-.bento-card-white {
-  background: #FFFFFF;
-  color: #0B1021;
+.bento-card-accent {
+  background: var(--accent);
+  color: #FFFFFF;
   border-radius: 20px;
-  box-shadow: 0 8px 32px rgba(59, 110, 255, 0.22);
+  box-shadow: 0 1px 2px rgba(38, 34, 29, 0.08);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
 }
