@@ -1,6 +1,7 @@
 "use client";
 
 import React from "react";
+import Link from "next/link";
 import { useCrm } from "@/components/CrmProvider";
 import { CheckCircle2, Circle, Sparkles } from "lucide-react";
 
@@ -22,6 +23,22 @@ export default function OnboardingPage() {
         </p>
       </div>
 
+      {clients.length === 0 ? (
+        <div className="bento-card p-8 text-center space-y-3">
+          <div className="text-sm font-semibold text-ink">
+            No clients in onboarding yet
+          </div>
+          <p className="text-xs text-muted max-w-md mx-auto">
+            Only deals moved to <strong className="text-ink">Won → Onboarding</strong> in the Sales Pipeline appear here for their 60-day Top-3 sprint.
+          </p>
+          <Link
+            href="/pipeline"
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-accent text-white text-xs font-semibold hover:bg-accent/90 transition"
+          >
+            Open Sales Pipeline
+          </Link>
+        </div>
+      ) : (
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
         {clients.map((client) => {
           const done = client.tasks.filter((t) => t.completed).length;
@@ -112,6 +129,7 @@ export default function OnboardingPage() {
           );
         })}
       </div>
+      )}
     </div>
   );
 }

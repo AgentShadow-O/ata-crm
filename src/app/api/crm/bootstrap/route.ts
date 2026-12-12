@@ -19,6 +19,7 @@ export async function GET() {
         take: 1000,
       }),
       prisma.clientProfile.findMany({
+        where: { company: { deals: { some: { stage: "CLOSED_WON" } } } },
         include: { company: { include: { contacts: true } }, tasks: true },
         orderBy: { createdAt: "desc" },
       }),
@@ -77,7 +78,7 @@ export async function GET() {
         : INITIAL_LEADS;
 
     const clients =
-      dbClients.length > 0
+      dbCompanies.length > 0 || dbClients.length > 0
         ? dbClients.map((cp) => ({
             id: cp.id,
             companyName: cp.company.name,

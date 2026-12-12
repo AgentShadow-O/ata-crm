@@ -109,7 +109,7 @@ export function CrmProvider({ children }: { children: React.ReactNode }) {
       const data = await res.json();
       if (data.services?.length) setServices(data.services);
       if (data.leads?.length) setLeads(data.leads);
-      if (data.clients?.length) setClients(data.clients);
+      if (Array.isArray(data.clients)) setClients(data.clients);
     } catch {
       // keep local/demo state
     }

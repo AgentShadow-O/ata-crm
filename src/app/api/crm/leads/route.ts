@@ -138,8 +138,10 @@ export async function PATCH(req: NextRequest) {
       });
     }
 
-    // Winning a deal turns the company into an onboarding client.
-    if (stage === "CLOSED_WON") {
+    // Winning a deal turns the company into an onboarding client; moving it back removes onboarding.
+    if (stage && stage !== "CLOSED_WON") {
+      await prisma.clientProfile.deleteMany({ where: { companyId } });
+    } else if (stage === "CLOSED_WON") {
       const existing = await prisma.clientProfile.findUnique({
         where: { companyId },
         select: { id: true },
@@ -161,6 +163,7 @@ export async function PATCH(req: NextRequest) {
             companyId,
             monthlyRetainer: mrr,
             status: "ONBOARDING",
+            targetTop3Date: new Date(Date.now() + 60 * 86_400_000),
             tasks: {
               create: steps.map((title) => ({
                 title,
