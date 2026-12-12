@@ -3,27 +3,9 @@
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { ArrowUpRight, Calendar, Check, User } from "lucide-react";
-import {
-  TODAY_CALENDAR_CALLS,
-} from "@/lib/demo-data";
 import { useCrm } from "@/components/CrmProvider";
 
-const MONTHLY_REVENUE = [
-  { month: "JUN", value: 9200, pct: 64 },
-  { month: "JUL", value: 7800, pct: 52 },
-  { month: "AUG", value: 10400, pct: 70 },
-  { month: "SEP", value: 9600, pct: 66 },
-  { month: "OCT", value: 11800, pct: 78 },
-  { month: "NOV", value: 12900, pct: 86 },
-  { month: "DEC", value: 14850, pct: 95 },
-];
-
-const SERVICES_BREAKDOWN = [
-  { label: "Local SEO, AEO & GEO", pct: 52, color: "#2F6F6B", offset: 0 },
-  { label: "AI Receptionist (Upsell)", pct: 24, color: "#C08A3E", offset: -52 },
-  { label: "AI Automation", pct: 14, color: "#7FA8A3", offset: -76 },
-  { label: "Setup & Audits", pct: 10, color: "#B8AE9B", offset: -90 },
-];
+const DONUT_COLORS = ["#2F6F6B", "#C08A3E", "#7FA8A3", "#B8AE9B"];
 
 interface ApiCalendarEvent {
   id: string;
@@ -59,7 +41,7 @@ function isSameLocalDay(isoString: string, reference: Date): boolean {
 }
 
 export default function OverviewPage() {
-  const { clients, leads } = useCrm();
+  const { clients, leads, services } = useCrm();
   const totalMrr = clients.reduce((sum, c) => sum + c.monthlyRetainer, 0);
   const onboardingCount = clients.filter(
     (c) => c.status === "ONBOARDING"
@@ -68,14 +50,69 @@ export default function OverviewPage() {
     (c) => c.status === "UPSELL_READY"
   ).length;
 
+  const pipelineBars = useMemo(() => {
+    const raw = [
+      {
+        label: "SHEET",
+        value: leads
+          .filter((l) => l.stage === "SHEET_LEAD")
+          .reduce((s, l) => s + l.customMrr, 0),
+      },
+      {
+        label: "TRYING",
+        value: leads
+          .filter((l) => l.stage === "ATTEMPTING" || l.stage === "CONNECTED")
+          .reduce((s, l) => s + l.customMrr, 0),
+      },
+      {
+        label: "BOOKED",
+        value: leads
+          .filter((l) => l.stage === "CALL_BOOKED")
+          .reduce((s, l) => s + l.customMrr, 0),
+      },
+      {
+        label: "PROPOSAL",
+        value: leads
+          .filter((l) => l.stage === "PROPOSAL")
+          .reduce((s, l) => s + l.customMrr, 0),
+      },
+      {
+        label: "ACTIVE",
+        value: totalMrr,
+      },
+    ];
+    const maxVal = Math.max(1, ...raw.map((r) => r.value));
+    return raw.map((r) => ({
+      ...r,
+      pct: r.value === 0 ? 4 : Math.max(10, Math.round((r.value / maxVal) * 90)),
+    }));
+  }, [leads, totalMrr]);
+
+  const servicesBreakdown = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const s of services) counts.set(s.name, 0);
+    for (const l of leads) {
+      const key = l.servicePitch || "Local SEO, AEO & GEO";
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+    const entries = Array.from(counts.entries()).slice(0, 4);
+    const total = entries.reduce((sum, [, c]) => sum + c, 0);
+    let offset = 0;
+    return entries.map(([label, count], idx) => {
+      const pct = total > 0 ? Math.round((count / total) * 100) : 0;
+      const seg = {
+        label,
+        pct,
+        color: DONUT_COLORS[idx % DONUT_COLORS.length],
+        offset,
+      };
+      offset -= pct;
+      return seg;
+    });
+  }, [leads, services]);
+
   const [calendarConnected, setCalendarConnected] = useState(false);
-  const [todayCalls, setTodayCalls] = useState<TodayCallSummary[]>(() =>
-    TODAY_CALENDAR_CALLS.map((c) => ({
-      id: c.id,
-      time: c.time,
-      title: c.title,
-    }))
-  );
+  const [todayCalls, setTodayCalls] = useState<TodayCallSummary[]>([]);
 
   useEffect(() => {
     let active = true;
@@ -292,9 +329,9 @@ export default function OverviewPage() {
         <div className="lg:col-span-6 min-w-0 h-full bento-card p-5 flex flex-col justify-between">
           <div className="flex items-center justify-between gap-3">
             <div className="flex items-baseline gap-2.5 flex-wrap min-w-0">
-              <span className="text-sm font-semibold text-ink">Revenue</span>
+              <span className="text-sm font-semibold text-ink">Pipeline &amp; MRR</span>
               <span className="text-[11px] text-muted">
-                Custom retainers + setup · sample trend
+                Live custom retainers by stage
               </span>
             </div>
             <Link
@@ -306,23 +343,21 @@ export default function OverviewPage() {
             </Link>
           </div>
 
-          <div className="grid grid-cols-7 gap-2 sm:gap-3 pt-8 px-1 sm:px-2 mt-2">
-            {MONTHLY_REVENUE.map((bar, i) => {
-              const isLatest = i === MONTHLY_REVENUE.length - 1;
+          <div className="grid grid-cols-5 gap-2 sm:gap-3 pt-8 px-1 sm:px-2 mt-2">
+            {pipelineBars.map((bar, i) => {
+              const isLatest = i === pipelineBars.length - 1;
               return (
                 <div
-                  key={bar.month}
+                  key={bar.label}
                   className="min-w-0 flex flex-col items-center gap-2"
                 >
                   <div className="relative w-full h-44 flex items-end justify-center">
-                    {isLatest && (
-                      <span
-                        className="absolute left-1/2 -translate-x-1/2 px-2 py-0.5 rounded-md bg-accent-soft border border-line text-[10px] font-mono-num font-semibold text-accent whitespace-nowrap pointer-events-none"
-                        style={{ bottom: `calc(${bar.pct}% + 8px)` }}
-                      >
-                        £{(bar.value / 1000).toFixed(1)}k
-                      </span>
-                    )}
+                    <span
+                      className="absolute left-1/2 -translate-x-1/2 px-2 py-0.5 rounded-md bg-accent-soft border border-line text-[10px] font-mono-num font-semibold text-accent whitespace-nowrap pointer-events-none"
+                      style={{ bottom: `calc(${bar.pct}% + 6px)` }}
+                    >
+                      £{bar.value >= 1000 ? `${(bar.value / 1000).toFixed(1)}k` : bar.value}
+                    </span>
                     <div
                       className={
                         isLatest
@@ -339,7 +374,7 @@ export default function OverviewPage() {
                         : "text-[10px] text-muted"
                     }
                   >
-                    {bar.month}
+                    {bar.label}
                   </span>
                 </div>
               );
@@ -431,7 +466,7 @@ export default function OverviewPage() {
                 Services Breakdown
               </span>
               <span className="text-[11px] text-muted">
-                Custom agency pricing · sample mix
+                Live pipeline &amp; client mix
               </span>
             </div>
             <Link
@@ -449,7 +484,15 @@ export default function OverviewPage() {
               viewBox="0 0 36 36"
               aria-label="Services Breakdown Donut Chart"
             >
-              {SERVICES_BREAKDOWN.map((seg) => (
+              <circle
+                cx="18"
+                cy="18"
+                r="14"
+                fill="none"
+                stroke="#EAE3D2"
+                strokeWidth="5"
+              />
+              {servicesBreakdown.map((seg) => (
                 <circle
                   key={seg.label}
                   pathLength={100}
@@ -466,7 +509,7 @@ export default function OverviewPage() {
             </svg>
 
             <div className="space-y-2.5 text-xs w-full min-w-0">
-              {SERVICES_BREAKDOWN.map((seg) => (
+              {servicesBreakdown.map((seg) => (
                 <div
                   key={seg.label}
                   className="flex items-center justify-between gap-3 min-w-0"

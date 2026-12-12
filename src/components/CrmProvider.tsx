@@ -12,8 +12,6 @@ import React, {
 import {
   ClientOnboardingRecord,
   DEFAULT_SERVICES,
-  INITIAL_CLIENTS,
-  INITIAL_LEADS,
   LeadRecord,
   ServiceItem,
 } from "@/lib/demo-data";
@@ -72,9 +70,8 @@ export function CrmProvider({ children }: { children: React.ReactNode }) {
     email: null,
     loaded: false,
   });
-  const [leads, setLeads] = useState<LeadRecord[]>(INITIAL_LEADS);
-  const [clients, setClients] =
-    useState<ClientOnboardingRecord[]>(INITIAL_CLIENTS);
+  const [leads, setLeads] = useState<LeadRecord[]>([]);
+  const [clients, setClients] = useState<ClientOnboardingRecord[]>([]);
   const [services, setServices] = useState<ServiceItem[]>(DEFAULT_SERVICES);
   const [sheetUrl, setSheetUrl] = useState(DEFAULT_SHEET_URL);
   const [tabs, setTabs] = useState<string[]>(DEFAULT_TABS);

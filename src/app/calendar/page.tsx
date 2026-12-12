@@ -1,7 +1,6 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { TODAY_CALENDAR_CALLS } from "@/lib/demo-data";
 import { useCrm } from "@/components/CrmProvider";
 import {
   Calendar as CalIcon,
@@ -130,16 +129,7 @@ export default function CalendarPage() {
     email: googleAuth.email,
   };
 
-  const [events, setEvents] = useState<CalEventItem[]>(() =>
-    TODAY_CALENDAR_CALLS.map((c) => ({
-      id: c.id,
-      title: c.title,
-      startAt: c.time,
-      meetLink: c.meetLink,
-      description: `${c.eventType} · ${c.companyName}`,
-      isDemo: true,
-    }))
-  );
+  const [events, setEvents] = useState<CalEventItem[]>([]);
 
   const [currentMonth, setCurrentMonth] = useState<Date>(
     () => new Date(today.getFullYear(), today.getMonth(), 1)
@@ -406,7 +396,7 @@ export default function CalendarPage() {
                   Connect Google Calendar
                 </h2>
                 <span className="px-2 py-0.5 rounded-full bg-surface text-accent text-[10px] font-semibold border border-accent/30">
-                  Demo Preview Active
+                  Not Connected
                 </span>
               </div>
               <p className="text-xs text-muted leading-relaxed">
