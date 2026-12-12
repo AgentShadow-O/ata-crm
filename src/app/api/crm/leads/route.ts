@@ -139,14 +139,17 @@ export async function PATCH(req: NextRequest) {
     }
 
     // Winning a deal turns the company into an onboarding client; moving it back removes onboarding.
+    let syncedClient = null;
     if (stage && stage !== "CLOSED_WON") {
       await prisma.clientProfile.deleteMany({ where: { companyId } });
     } else if (stage === "CLOSED_WON") {
       const existing = await prisma.clientProfile.findUnique({
         where: { companyId },
-        select: { id: true },
+        include: { company: { include: { contacts: true } }, tasks: true },
       });
-      if (!existing) {
+      if (existing) {
+        syncedClient = existing;
+      } else {
         const mrr =
           typeof customMrr === "number" && Number.isFinite(customMrr)
             ? customMrr
@@ -158,7 +161,7 @@ export async function PATCH(req: NextRequest) {
         const steps = service?.onboardingSteps?.length
           ? service.onboardingSteps
           : ["Kickoff call booked", "Access collected", "Live"];
-        await prisma.clientProfile.create({
+        syncedClient = await prisma.clientProfile.create({
           data: {
             companyId,
             monthlyRetainer: mrr,
@@ -171,6 +174,7 @@ export async function PATCH(req: NextRequest) {
               })),
             },
           },
+          include: { company: { include: { contacts: true } }, tasks: true },
         });
       }
     }
@@ -185,7 +189,32 @@ export async function PATCH(req: NextRequest) {
       });
     }
 
-    return NextResponse.json({ ok: true });
+    return NextResponse.json({
+      ok: true,
+      client: syncedClient
+        ? {
+            id: syncedClient.id,
+            companyName: syncedClient.company.name,
+            ownerName: syncedClient.company.contacts[0]?.fullName || "Owner",
+            areaCity: syncedClient.company.areaCity || "Manchester",
+            services: ["Local SEO, AEO & GEO"],
+            monthlyRetainer: syncedClient.monthlyRetainer,
+            setupFee: 500,
+            status: syncedClient.status,
+            dayCount: Math.max(
+              1,
+              Math.ceil((Date.now() - syncedClient.startDate.getTime()) / 86_400_000)
+            ),
+            targetDays: 60,
+            aiReceptionistActive: syncedClient.aiReceptionistActive,
+            tasks: syncedClient.tasks.map((t) => ({
+              id: t.id,
+              title: t.title,
+              completed: t.completed,
+            })),
+          }
+        : null,
+    });
   } catch (err) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : "Update lead failed" },

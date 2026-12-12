@@ -31,6 +31,7 @@ interface GoogleAuthState {
 interface CrmContextValue {
   googleAuth: GoogleAuthState;
   refreshAuth: () => Promise<void>;
+  refreshAll: () => Promise<void>;
   leads: LeadRecord[];
   setLeads: React.Dispatch<React.SetStateAction<LeadRecord[]>>;
   updateLead: (updated: LeadRecord, note?: string) => Promise<void>;
@@ -115,16 +116,77 @@ export function CrmProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
+  const refreshAll = useCallback(async () => {
+    await Promise.all([refreshAuth(), loadBootstrap()]);
+  }, [refreshAuth, loadBootstrap]);
+
   useEffect(() => {
     const controller = new AbortController();
     refreshAuth();
     loadBootstrap(controller.signal);
-    return () => controller.abort();
-  }, [refreshAuth, loadBootstrap]);
+
+    const onFocusOrVisible = () => {
+      if (document.visibilityState === "visible") {
+        refreshAll();
+      }
+    };
+    window.addEventListener("focus", onFocusOrVisible);
+    document.addEventListener("visibilitychange", onFocusOrVisible);
+    const poll = setInterval(() => {
+      if (document.visibilityState === "visible") {
+        refreshAll();
+      }
+    }, 8000);
+
+    return () => {
+      controller.abort();
+      window.removeEventListener("focus", onFocusOrVisible);
+      document.removeEventListener("visibilitychange", onFocusOrVisible);
+      clearInterval(poll);
+    };
+  }, [refreshAuth, loadBootstrap, refreshAll]);
 
   const updateLead = useCallback(
     async (updated: LeadRecord, note?: string) => {
       setLeads((prev) => prev.map((l) => (l.id === updated.id ? updated : l)));
+
+      // Optimistically reflect Won -> Onboarding or stage revert immediately
+      if (updated.stage === "CLOSED_WON") {
+        const exists = clientsRef.current.some(
+          (c) => c.companyName.toLowerCase() === updated.companyName.toLowerCase()
+        );
+        if (!exists) {
+          const steps = services[0]?.onboardingSteps?.length
+            ? services[0].onboardingSteps
+            : ["Kickoff call booked", "Access collected", "Live"];
+          const optimisticClient: ClientOnboardingRecord = {
+            id: `opt-${updated.id}`,
+            companyName: updated.companyName,
+            ownerName: updated.ownerName,
+            areaCity: updated.areaCity,
+            services: [updated.servicePitch || "Local SEO, AEO & GEO"],
+            monthlyRetainer: updated.customMrr,
+            setupFee: updated.customSetupFee,
+            status: "ONBOARDING",
+            dayCount: 1,
+            targetDays: 60,
+            aiReceptionistActive: false,
+            tasks: steps.map((title, idx) => ({
+              id: `opt-task-${updated.id}-${idx}`,
+              title,
+              completed: false,
+            })),
+          };
+          setClients((prev) => [optimisticClient, ...prev]);
+        }
+      } else {
+        setClients((prev) =>
+          prev.filter(
+            (c) => c.companyName.toLowerCase() !== updated.companyName.toLowerCase()
+          )
+        );
+      }
+
       try {
         const res = await fetch("/api/crm/leads", {
           method: "PATCH",
@@ -137,15 +199,27 @@ export function CrmProvider({ children }: { children: React.ReactNode }) {
             note,
           }),
         });
-        // A won deal creates an onboarding client on the server: pull it in.
-        if (res.ok && updated.stage === "CLOSED_WON") {
-          await loadBootstrap();
+        if (res.ok) {
+          const data = await res.json().catch(() => ({}));
+          if (data.client) {
+            setClients((prev) => [
+              data.client,
+              ...prev.filter(
+                (c) =>
+                  c.id !== data.client.id &&
+                  c.companyName.toLowerCase() !==
+                    data.client.companyName.toLowerCase()
+              ),
+            ]);
+          } else {
+            await loadBootstrap();
+          }
         }
       } catch {
         // local state already updated
       }
     },
-    [loadBootstrap]
+    [loadBootstrap, services]
   );
 
   const saveSyncedLeads = useCallback(
@@ -249,6 +323,7 @@ export function CrmProvider({ children }: { children: React.ReactNode }) {
     () => ({
       googleAuth,
       refreshAuth,
+      refreshAll,
       leads,
       setLeads,
       updateLead,
@@ -269,6 +344,7 @@ export function CrmProvider({ children }: { children: React.ReactNode }) {
     [
       googleAuth,
       refreshAuth,
+      refreshAll,
       leads,
       updateLead,
       saveSyncedLeads,

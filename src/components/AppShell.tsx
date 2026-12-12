@@ -31,16 +31,17 @@ const NAV_ITEMS = [
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
-  const { googleAuth, clients, leads } = useCrm();
+  const { googleAuth, clients, leads, refreshAll } = useCrm();
   const googleEmail = googleAuth.connected ? googleAuth.email : null;
   const [searchValue, setSearchValue] = useState("");
   const [showNotif, setShowNotif] = useState(false);
   const notifRef = useRef<HTMLDivElement>(null);
 
-  // Close the alerts panel on navigation, outside click, or Escape.
+  // Close the alerts panel and pull fresh DB/auth state on every tab navigation.
   useEffect(() => {
     setShowNotif(false);
-  }, [pathname]);
+    refreshAll();
+  }, [pathname, refreshAll]);
 
   useEffect(() => {
     if (!showNotif) return;
