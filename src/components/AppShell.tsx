@@ -3,6 +3,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
+import { WorkNudge } from "@/components/WorkNudge";
 import { useCrm } from "@/components/CrmProvider";
 import {
   Clock,
@@ -14,6 +15,7 @@ import {
   Search,
   Bell,
   Sparkles,
+  Timer,
 } from "lucide-react";
 
 const NAV_ITEMS = [
@@ -21,6 +23,7 @@ const NAV_ITEMS = [
   { href: "/leads", label: "Cold Call & Sheet Sync", icon: ClipboardList },
   { href: "/pipeline", label: "Sales Pipeline", icon: Kanban },
   { href: "/onboarding", label: "Onboarding & 60-Day", icon: LayoutGrid },
+  { href: "/work", label: "Daily Focus", icon: Timer },
   { href: "/calendar", label: "Google Calendar", icon: Calendar },
   { href: "/settings", label: "Services & Google Auth", icon: Settings },
 ];
@@ -56,6 +59,18 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       document.removeEventListener("keydown", onKey);
     };
   }, [showNotif]);
+
+  // "/" focuses search; Alt+1…7 jumps between pages.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const typing = (e.target as HTMLElement).closest?.("input, textarea, select");
+      const n = e.altKey && e.code.startsWith("Digit") ? NAV_ITEMS[Number(e.code.slice(5)) - 1] : null;
+      if (n) { e.preventDefault(); router.push(n.href); }
+      else if (e.key === "/" && !typing) { e.preventDefault(); document.querySelector<HTMLInputElement>('[aria-label="Search leads"]')?.focus(); }
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [router]);
 
   // Alerts are derived from live CRM data (previously hard-coded text).
   const alerts = useMemo(() => {
@@ -223,6 +238,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </div>
         </header>
 
+        <WorkNudge />
         <main className="px-6 pb-10 max-w-[1440px] mx-auto w-full flex-1">
           {children}
         </main>

@@ -26,3 +26,9 @@ Vercel-hostable agency CRM for **ATA Consulting** featuring:
    ```bash
    npm run dev
    ```
+
+## Daily Focus
+Shared daily task board at /work with timers, 30-minute check-ins, wrap-up and insights.
+
+1. Run `npm run db:push` once against the production database (direct connection, port 5432).
+2. Optional: set NEXT_PUBLIC_TEAM_TZ (default Asia/Kolkata).

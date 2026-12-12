@@ -56,6 +56,7 @@ model Company {
 
   @@index([areaCity])
   @@index([sheetSourceId, sheetTabName, sheetRowNumber])
+  workTasks         WorkTask[]
 }
 
 model Contact {
@@ -150,4 +151,106 @@ model Activity {
   outcome    String?  // NO_ANSWER | GATEKEEPER | CALLBACK | BOOKED | WON | LOST
   notes      String?
   occurredAt DateTime @default(now())
+}
+
+model TeamMember {
+  id        String        @id @default(cuid())
+  name      String        @unique // "Antonio" | "Arhan"
+  slug      String        @unique // "antonio" | "arhan"
+  color     String        @default("#2F6F6B")
+  tasks     WorkTask[]
+  segments  TimeSegment[]
+  checkIns  CheckIn[]
+  reviews   DayReview[]
+  createdAt DateTime      @default(now())
+}
+
+model WorkCategory {
+  id        String        @id @default(cuid())
+  name      String        @unique
+  color     String        @default("#5B7DB1")
+  isWaste   Boolean       @default(false) // counts as "wasted / unplanned" time in Insights
+  isActive  Boolean       @default(true)  // archived categories stay on old tasks
+  sortOrder Int           @default(0)
+  tasks     WorkTask[]
+  segments  TimeSegment[]
+  checkIns  CheckIn[]
+  createdAt DateTime      @default(now())
+}
+
+model WorkTask {
+  id           String         @id @default(cuid())
+  dayKey       String         // "YYYY-MM-DD" in team timezone
+  memberId     String
+  member       TeamMember     @relation(fields: [memberId], references: [id], onDelete: Cascade)
+  title        String
+  notes        String?
+  categoryId   String?
+  category     WorkCategory?  @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  priority     String         @default("SHOULD") // MUST | SHOULD | NICE
+  status       String         @default("TODO")   // TODO | DOING | DONE | BLOCKED | ROLLED_OVER | DROPPED
+  estimateMin  Int?
+  companyId    String?
+  company      Company?       @relation(fields: [companyId], references: [id], onDelete: SetNull)
+  rolledFromId String?
+  rolledFrom   WorkTask?      @relation("RollOver", fields: [rolledFromId], references: [id], onDelete: SetNull)
+  rolledTo     WorkTask[]     @relation("RollOver")
+  slipReason   String?        // UNDERESTIMATED | DISTRACTED | BLOCKED | PRIORITY_CHANGED | TOO_BIG | INTERRUPTIONS | LOW_ENERGY | OTHER
+  slipNote     String?
+  sortOrder    Int            @default(0)
+  completedAt  DateTime?
+  segments     TimeSegment[]
+  checkIns     CheckIn[]
+  createdAt    DateTime       @default(now())
+  updatedAt    DateTime       @updatedAt
+
+  @@index([dayKey, memberId])
+  @@index([memberId, status])
+}
+
+model TimeSegment {
+  id         String        @id @default(cuid())
+  memberId   String
+  member     TeamMember    @relation(fields: [memberId], references: [id], onDelete: Cascade)
+  taskId     String?
+  task       WorkTask?     @relation(fields: [taskId], references: [id], onDelete: SetNull)
+  categoryId String?       // snapshot of the task's category when the segment started
+  category   WorkCategory? @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  dayKey     String        // day the segment STARTED in
+  startedAt  DateTime
+  endedAt    DateTime?     // null = timer is running right now
+
+  @@index([memberId, endedAt])
+  @@index([dayKey, memberId])
+}
+
+model CheckIn {
+  id          String        @id @default(cuid())
+  memberId    String
+  member      TeamMember    @relation(fields: [memberId], references: [id], onDelete: Cascade)
+  taskId      String?
+  task        WorkTask?     @relation(fields: [taskId], references: [id], onDelete: SetNull)
+  categoryId  String?
+  category    WorkCategory? @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  dayKey      String
+  windowStart DateTime      // start of the block this entry covers
+  windowEnd   DateTime      // = server time when submitted
+  trackedSec  Int           // tracked seconds inside the window (pauses excluded)
+  text        String        // "what I did"
+  finished    Boolean       @default(false)
+  nextAction  String?       // CONTINUE | SWITCH | NEW | STOP
+  createdAt   DateTime      @default(now())
+
+  @@index([memberId, dayKey])
+}
+
+model DayReview {
+  id         String     @id @default(cuid())
+  memberId   String
+  member     TeamMember @relation(fields: [memberId], references: [id], onDelete: Cascade)
+  dayKey     String
+  reflection String?
+  closedAt   DateTime   @default(now())
+
+  @@unique([memberId, dayKey])
 }

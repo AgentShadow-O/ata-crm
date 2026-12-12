@@ -133,7 +133,7 @@ export async function PATCH(req: NextRequest) {
           ...(typeof customMrr === "number" && Number.isFinite(customMrr)
             ? { customMrr }
             : {}),
-          ...(stage === "CLOSED_WON" ? { closedAt: new Date() } : {}),
+          ...(stage ? { closedAt: stage === "CLOSED_WON" || stage === "CLOSED_LOST" ? new Date() : null } : {}),
         },
       });
     }
