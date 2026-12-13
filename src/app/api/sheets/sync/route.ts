@@ -64,6 +64,10 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    if (body.tabName.trim().toLowerCase() === "list") {
+      return NextResponse.json({ error: "The list tab is an index of cities, not leads." }, { status: 400 });
+    }
+
     const spreadsheetId = extractSpreadsheetId(body.sheetUrlOrId);
     const tokens = await getStoredGoogleTokens();
     let rows: string[][] = [];
@@ -110,6 +114,7 @@ export async function POST(req: NextRequest) {
         const phoneRaw = row[4] ?? "";
         const classified = classifyUkOrUsPhone(phoneRaw);
         const abStatus = (row[27] ?? "").toLowerCase();
+        const lost = abStatus.includes("not interested");
         const statusLabel = abStatus.includes("book")
           ? "booked"
           : abStatus.includes("call")
@@ -133,8 +138,9 @@ export async function POST(req: NextRequest) {
           servicePitch: "Local SEO, AEO & GEO",
           customMrr: 1200,
           customSetupFee: 500,
-          stage:
-            statusLabel === "booked"
+          stage: lost
+            ? "CLOSED_LOST"
+            : statusLabel === "booked"
               ? "CALL_BOOKED"
               : statusLabel === "callback"
                 ? "ATTEMPTING"

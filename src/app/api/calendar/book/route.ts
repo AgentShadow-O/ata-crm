@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createGoogleCalendarEvent, getStoredGoogleTokens } from "@/lib/google";
+import { prisma } from "@/lib/prisma";
 
 export async function POST(req: NextRequest) {
   try {
@@ -17,6 +18,7 @@ export async function POST(req: NextRequest) {
       startIso?: string;
       endIso?: string;
       attendeeEmail?: string;
+      companyId?: string;
     };
 
     if (!body.summary || !body.startIso || !body.endIso) {
@@ -47,6 +49,25 @@ export async function POST(req: NextRequest) {
         "",
       description: rawEvent.description ?? body.description ?? "",
     };
+
+    // Link the meeting to the lead. The Google event already exists, so a
+    // failure here must not report the booking as failed.
+    if (body.companyId && event.id) {
+      try {
+        await prisma.calendarEvent.create({
+          data: {
+            companyId: body.companyId,
+            googleEventId: event.id,
+            title: event.title,
+            startAt: new Date(event.startAt),
+            endAt: new Date(event.endAt),
+            meetLink: event.meetLink || null,
+          },
+        });
+      } catch {
+        // Lead not saved yet, or database unreachable.
+      }
+    }
 
     return NextResponse.json({ event });
   } catch (err) {

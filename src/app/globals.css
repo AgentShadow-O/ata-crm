@@ -2,32 +2,22 @@
 @tailwind components;
 @tailwind utilities;
 
-/* Warm Linen + Teal */
 :root {
-  --canvas: #FAF7F2;
-  --surface: #FFFFFF;
-  --subtle: #F3EEE4;
-  --line: #E6DFD1;
-  --ink: #26221D;
-  --muted: #6B6459;
   --accent: #2F6F6B;
-  --accent-hover: #255A57;
 }
 
 html {
-  background-color: var(--canvas);
+  background-color: #FAF7F2;
 }
 
 body {
-  background-color: var(--canvas);
-  color: var(--ink);
-  font-family: 'SF Pro Display', 'Segoe UI', system-ui, -apple-system, sans-serif;
   -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
   overflow-x: hidden;
 }
 
 ::selection {
-  background: rgba(47, 111, 107, 0.22);
+  background: rgba(47, 111, 107, 0.2);
 }
 
 :focus-visible {
@@ -35,9 +25,9 @@ body {
   outline-offset: 2px;
 }
 
-input::placeholder {
-  color: var(--muted);
-  opacity: 0.7;
+input::placeholder,
+textarea::placeholder {
+  color: #8C8578;
 }
 
 select,
@@ -46,24 +36,19 @@ input[type="time"] {
   color-scheme: light;
 }
 
+.tabular,
 .font-mono-num {
   font-variant-numeric: tabular-nums;
 }
 
-/* Cards: flat, no blur / heavy shadows -> cheap to paint, no scroll lag */
+/* Legacy card class: same look as <Panel>. */
 .bento-card {
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: 20px;
-  box-shadow: 0 1px 2px rgba(38, 34, 29, 0.04);
+  background: #FFFFFF;
+  border: 1px solid #E8E2D6;
+  border-radius: 8px;
 }
 
-.bento-card-accent {
-  background: var(--accent);
-  color: #FFFFFF;
-  border-radius: 20px;
-  box-shadow: 0 1px 2px rgba(38, 34, 29, 0.08);
-}
+.hatch { background: repeating-linear-gradient(45deg, transparent 0 4px, rgba(128,128,128,.18) 4px 6px); }
 
 @media (prefers-reduced-motion: reduce) {
   * {
@@ -71,4 +56,3 @@ input[type="time"] {
     transition-duration: 0.01ms !important;
   }
 }
-.hatch { background: repeating-linear-gradient(45deg, transparent 0 4px, rgba(128,128,128,.25) 4px 6px); }

@@ -2,10 +2,22 @@
 
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { ArrowUpRight, Calendar, Check, User } from "lucide-react";
 import { useCrm } from "@/components/CrmProvider";
+import {
+  EmptyState,
+  PageHeader,
+  Panel,
+  Progress,
+  StatStrip,
+  buttonClass,
+  money,
+} from "@/components/ui";
+import type { LeadRecord } from "@/lib/demo-data";
+import { isCallbackDue } from "@/lib/leads";
 
-const DONUT_COLORS = ["#2F6F6B", "#C08A3E", "#7FA8A3", "#B8AE9B"];
+const CALLBACK_LIMIT = 8;
+const SERVICE_COLORS = ["bg-accent", "bg-warn-bar", "bg-ok", "bg-line-strong"];
+const textLink = "text-xs font-medium text-accent hover:underline";
 
 interface ApiCalendarEvent {
   id: string;
@@ -14,12 +26,15 @@ interface ApiCalendarEvent {
   meetLink?: string;
 }
 
-interface TodayCallSummary {
+interface TodayCall {
   id: string;
   time: string;
   title: string;
+  meetLink?: string;
   startMs?: number;
 }
+
+type CalendarState = "loading" | "disconnected" | "error" | "connected";
 
 function formatEventTime(startAt: string): string {
   if (!startAt) return "Scheduled";
@@ -31,7 +46,8 @@ function formatEventTime(startAt: string): string {
 
 function isSameLocalDay(isoString: string, reference: Date): boolean {
   if (!isoString) return false;
-  const parsed = new Date(isoString);
+  // A date-only value parses as UTC midnight, which is the previous day west of UTC.
+  const parsed = new Date(isoString.includes("T") ? isoString : `${isoString}T00:00:00`);
   if (Number.isNaN(parsed.getTime())) return false;
   return (
     parsed.getFullYear() === reference.getFullYear() &&
@@ -40,86 +56,34 @@ function isSameLocalDay(isoString: string, reference: Date): boolean {
   );
 }
 
-export default function OverviewPage() {
-  const { clients, leads, services } = useCrm();
+// The bootstrap route fills these in when the sheet has no value; don't show them as data.
+const ownerOf = (l: LeadRecord) =>
+  l.ownerName === "Owner / Director" || l.ownerName === "Owner" ? "" : l.ownerName;
+const phoneOf = (l: LeadRecord) => (l.phone === "Not listed" ? "" : l.phone);
+
+const sumMrr = (list: LeadRecord[]) => list.reduce((s, l) => s + l.customMrr, 0);
+
+export default function TodayPage() {
+  const { clients, leads, leadsLoaded } = useCrm();
   const totalMrr = clients.reduce((sum, c) => sum + c.monthlyRetainer, 0);
-  const onboardingCount = clients.filter(
-    (c) => c.status === "ONBOARDING"
+  const onboardingCount = clients.filter((c) => c.status === "ONBOARDING").length;
+  const upsellReadyCount = clients.filter((c) => c.status === "UPSELL_READY").length;
+  const awaitingCms = clients.filter((c) =>
+    c.tasks.some((t) => !t.completed && /cms/i.test(t.title))
   ).length;
-  const upsellReadyCount = clients.filter(
-    (c) => c.status === "UPSELL_READY"
-  ).length;
 
-  const pipelineBars = useMemo(() => {
-    const raw = [
-      {
-        label: "SHEET",
-        value: leads
-          .filter((l) => l.stage === "SHEET_LEAD")
-          .reduce((s, l) => s + l.customMrr, 0),
-      },
-      {
-        label: "TRYING",
-        value: leads
-          .filter((l) => l.stage === "ATTEMPTING" || l.stage === "CONNECTED")
-          .reduce((s, l) => s + l.customMrr, 0),
-      },
-      {
-        label: "BOOKED",
-        value: leads
-          .filter((l) => l.stage === "CALL_BOOKED")
-          .reduce((s, l) => s + l.customMrr, 0),
-      },
-      {
-        label: "PROPOSAL",
-        value: leads
-          .filter((l) => l.stage === "PROPOSAL")
-          .reduce((s, l) => s + l.customMrr, 0),
-      },
-      {
-        label: "ACTIVE",
-        value: totalMrr,
-      },
-    ];
-    const maxVal = Math.max(1, ...raw.map((r) => r.value));
-    return raw.map((r) => ({
-      ...r,
-      pct: r.value === 0 ? 4 : Math.max(10, Math.round((r.value / maxVal) * 90)),
-    }));
-  }, [leads, totalMrr]);
-
-  const servicesBreakdown = useMemo(() => {
-    const counts = new Map<string, number>();
-    for (const s of services) counts.set(s.name, 0);
-    for (const l of leads) {
-      const key = l.servicePitch || "Local SEO, AEO & GEO";
-      counts.set(key, (counts.get(key) ?? 0) + 1);
-    }
-    const entries = Array.from(counts.entries()).slice(0, 4);
-    const total = entries.reduce((sum, [, c]) => sum + c, 0);
-    let offset = 0;
-    return entries.map(([label, count], idx) => {
-      const pct = total > 0 ? Math.round((count / total) * 100) : 0;
-      const seg = {
-        label,
-        pct,
-        color: DONUT_COLORS[idx % DONUT_COLORS.length],
-        offset,
-      };
-      offset -= pct;
-      return seg;
-    });
-  }, [leads, services]);
-
-  const [calendarConnected, setCalendarConnected] = useState(false);
-  const [todayCalls, setTodayCalls] = useState<TodayCallSummary[]>([]);
+  // Set on the client only, so the server render can't disagree about the date.
+  const [today, setToday] = useState<string | null>(null);
+  const [calendarState, setCalendarState] = useState<CalendarState>("loading");
+  const [todayCalls, setTodayCalls] = useState<TodayCall[]>([]);
 
   useEffect(() => {
     let active = true;
+    const now = new Date();
+    setToday(now.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" }));
 
     async function fetchTodayCalendar() {
       try {
-        const now = new Date();
         const startOfDay = new Date(now);
         startOfDay.setHours(0, 0, 0, 0);
         const endOfDay = new Date(now);
@@ -131,8 +95,6 @@ export default function OverviewPage() {
         });
 
         const res = await fetch(`/api/calendar/events?${params.toString()}`);
-        if (!res.ok) return;
-
         const data = (await res.json()) as {
           connected?: boolean;
           events?: ApiCalendarEvent[];
@@ -140,22 +102,27 @@ export default function OverviewPage() {
 
         if (!active) return;
 
-        if (data.connected && Array.isArray(data.events)) {
-          setCalendarConnected(true);
-          const todaysEvents = data.events
+        if (!res.ok || !data.connected || !Array.isArray(data.events)) {
+          // The route answers 5xx when Google is linked but the fetch itself failed.
+          setCalendarState(res.ok ? "disconnected" : "error");
+          return;
+        }
+
+        setTodayCalls(
+          data.events
             .filter((ev) => isSameLocalDay(ev.startAt, now))
             .map((ev) => ({
               id: ev.id,
               time: formatEventTime(ev.startAt),
-              title: ev.title || "Untitled Call",
-              startMs: ev.startAt.includes("T")
-                ? new Date(ev.startAt).getTime()
-                : undefined,
-            }));
-          setTodayCalls(todaysEvents);
-        }
+              title: ev.title || "Untitled call",
+              meetLink: ev.meetLink,
+              startMs: ev.startAt.includes("T") ? new Date(ev.startAt).getTime() : undefined,
+            }))
+            .sort((a, b) => (a.startMs ?? 0) - (b.startMs ?? 0))
+        );
+        setCalendarState("connected");
       } catch {
-        // Fall back silently to demo schedule when not connected
+        if (active) setCalendarState("error");
       }
     }
 
@@ -165,369 +132,289 @@ export default function OverviewPage() {
     };
   }, []);
 
-  // First call that hasn't started yet; demo rows (no timestamp) fall back to the first.
-  const nextCall = useMemo(() => {
-    const now = Date.now();
-    return (
-      todayCalls.find((c) => c.startMs === undefined || c.startMs >= now) ??
-      undefined
-    );
-  }, [todayCalls]);
-
-  const awaitingCms = useMemo(
+  // Undated first, then oldest.
+  const dueLeads = useMemo(
     () =>
-      clients.filter((c) =>
-        c.tasks.some((t) => !t.completed && /cms/i.test(t.title))
-      ).length,
-    [clients]
+      leads
+        .filter((l) => isCallbackDue(l))
+        .sort((a, b) => (a.nextActionAt ?? "").localeCompare(b.nextActionAt ?? "")),
+    [leads]
   );
 
+  const pipeline = useMemo(() => {
+    const at = (...stages: LeadRecord["stage"][]) => leads.filter((l) => stages.includes(l.stage));
+    const booked = at("CALL_BOOKED");
+    const proposal = at("PROPOSAL");
+    // Early stages carry placeholder prices, so they have no value.
+    const rows: { label: string; count: number; value?: number }[] = [
+      { label: "Sheet lead", count: at("SHEET_LEAD").length },
+      { label: "Trying", count: at("ATTEMPTING", "CONNECTED").length },
+      { label: "Call booked", count: booked.length, value: sumMrr(booked) },
+      { label: "Proposal", count: proposal.length, value: sumMrr(proposal) },
+      { label: "Active", count: clients.length, value: totalMrr },
+    ];
+    const max = Math.max(1, ...rows.map((r) => r.count));
+    return rows.map((r) => ({ ...r, pct: (r.count / max) * 100 }));
+  }, [leads, clients.length, totalMrr]);
+
+  const serviceMix = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const l of leads) {
+      if (l.servicePitch) counts.set(l.servicePitch, (counts.get(l.servicePitch) ?? 0) + 1);
+    }
+    const sorted = Array.from(counts.entries()).sort((a, b) => b[1] - a[1]);
+    // One colour per segment: fold anything past the palette into "Other".
+    const entries =
+      sorted.length > SERVICE_COLORS.length
+        ? [
+            ...sorted.slice(0, SERVICE_COLORS.length - 1),
+            ["Other", sorted.slice(SERVICE_COLORS.length - 1).reduce((s, [, c]) => s + c, 0)] as [string, number],
+          ]
+        : sorted;
+    const total = entries.reduce((s, [, c]) => s + c, 0);
+    return entries.map(([label, count], i) => ({
+      label,
+      count,
+      pct: (count / total) * 100,
+      color: SERVICE_COLORS[i],
+    }));
+  }, [leads]);
+
+  if (!leadsLoaded) {
+    return (
+      <div className="space-y-6">
+        <PageHeader title="Today" meta={today ?? " "} />
+        <p role="status" className="text-sm text-muted">Loading</p>
+      </div>
+    );
+  }
+
   return (
-    <div className="space-y-5">
-      {/* Greeting Header */}
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div className="min-w-0">
-          <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-ink">
-            Hello, ATA Consulting!
-          </h1>
-          <p className="text-xs text-muted mt-1">
-            Your day, agency revenue, and 60-day Top-3 → AI Receptionist pipeline.
-          </p>
-        </div>
-
-        <div className="flex items-center gap-2 shrink-0">
-          <Link
-            href="/leads"
-            className="px-3.5 py-2 rounded-xl bg-accent-soft border border-line text-xs font-medium text-accent hover:bg-accent-soft transition"
-          >
-            Cold Call Sheet
+    <div className="space-y-6">
+      <PageHeader
+        title="Today"
+        meta={today ?? " "}
+        actions={
+          <Link href="/leads?view=due" className={buttonClass("primary")}>
+            Open call queue
           </Link>
-          <Link
-            href="/calendar"
-            className="w-9 h-9 rounded-xl bg-surface border border-line flex items-center justify-center text-ink hover:border-accent hover:text-ink transition"
-            title="Google Calendar"
+        }
+      />
+
+      <StatStrip
+        items={[
+          { label: "Active MRR", value: money(totalMrr), href: "/onboarding" },
+          {
+            label: "Active clients",
+            value: clients.length,
+            hint: onboardingCount > 0 ? `${onboardingCount} onboarding` : undefined,
+            href: "/onboarding",
+          },
+          { label: "Leads in sheet", value: leads.length, href: "/leads" },
+          { label: "Day-60 upsell ready", value: upsellReadyCount, href: "/onboarding" },
+        ]}
+      />
+
+      <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-3">
+        <div className="min-w-0 space-y-6 lg:col-span-2">
+          <Panel
+            title="Callbacks due"
+            flush
+            actions={
+              dueLeads.length > 0 && (
+                <Link href="/leads?view=due" className={textLink}>
+                  View all <span className="tabular">{dueLeads.length}</span>
+                </Link>
+              )
+            }
           >
-            <Calendar className="w-4 h-4" />
-          </Link>
-        </div>
-      </div>
-
-      {/* Top Row: 2x2 KPI Bento Grid (6 cols) + Revenue Bar Chart (6 cols) */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
-        <div className="lg:col-span-6 min-w-0 grid grid-cols-1 md:grid-cols-2 gap-5">
-          {/* Hero card: primary teal */}
-          <div className="bento-card-accent p-5 flex flex-col justify-between min-h-[156px] min-w-0">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-semibold text-white/90">
-                Active MRR
-              </span>
-              <Link
-                href="/onboarding"
-                className="w-9 h-9 shrink-0 rounded-full bg-white text-accent flex items-center justify-center hover:scale-105 transition"
-                title="View client retainers"
-                aria-label="View client retainers"
-              >
-                <ArrowUpRight className="w-4 h-4" />
-              </Link>
-            </div>
-            <div className="flex items-center gap-2.5 my-2 flex-wrap">
-              <span className="text-3xl font-bold font-mono-num tracking-tight text-white">
-                £{totalMrr.toLocaleString()}
-              </span>
-              <span className="px-2 py-0.5 rounded-full bg-white/20 text-white text-[10px] font-semibold">
-                {clients.length} retainer{clients.length === 1 ? "" : "s"}
-              </span>
-            </div>
-            <span className="text-[11px] text-white/80">
-              Custom-priced retainers this month
-            </span>
-          </div>
-
-          {/* KPI 2 */}
-          <div className="bento-card p-5 flex flex-col justify-between min-h-[156px] min-w-0">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-medium text-muted">
-                Active Clients
-              </span>
-              <Link
-                href="/onboarding"
-                className="w-9 h-9 shrink-0 rounded-full bg-accent-soft border border-line text-ink flex items-center justify-center hover:bg-accent hover:text-white transition"
-                title="View active clients"
-              >
-                <ArrowUpRight className="w-4 h-4" />
-              </Link>
-            </div>
-            <div className="flex items-center gap-2.5 my-2 flex-wrap">
-              <span className="text-3xl font-bold font-mono-num text-ink">
-                {clients.length}
-              </span>
-              <span className="px-2 py-0.5 rounded-full bg-ok-soft text-ok text-[10px] font-semibold">
-                {onboardingCount} onboarding
-              </span>
-            </div>
-            <span className="text-[11px] text-muted">
-              Local SEO/AEO/GEO + AI
-            </span>
-          </div>
-
-          {/* KPI 3 */}
-          <div className="bento-card p-5 flex flex-col justify-between min-h-[156px] min-w-0">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-medium text-muted">
-                Sheet Leads Ready
-              </span>
-              <Link
-                href="/leads"
-                className="w-9 h-9 shrink-0 rounded-full bg-accent-soft border border-line text-ink flex items-center justify-center hover:bg-accent hover:text-white transition"
-                title="Open Cold Call Sheet"
-              >
-                <ArrowUpRight className="w-4 h-4" />
-              </Link>
-            </div>
-            <div className="flex items-center gap-2.5 my-2 flex-wrap">
-              <span className="text-3xl font-bold font-mono-num text-ink">
-                {leads.length}
-              </span>
-              <span className="px-2 py-0.5 rounded-full bg-accent-soft text-accent text-[10px] font-semibold">
-                Synced
-              </span>
-            </div>
-            <span className="text-[11px] text-muted">
-              Direct from Google Sheets
-            </span>
-          </div>
-
-          {/* KPI 4 */}
-          <div className="bento-card p-5 flex flex-col justify-between min-h-[156px] min-w-0">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-medium text-muted">
-                AI Upsell Ready
-              </span>
-              <Link
-                href="/onboarding"
-                className="w-9 h-9 shrink-0 rounded-full bg-accent-soft border border-line text-ink flex items-center justify-center hover:bg-accent hover:text-white transition"
-                title="View Day-60 upsell pipeline"
-              >
-                <ArrowUpRight className="w-4 h-4" />
-              </Link>
-            </div>
-            <div className="flex items-center gap-2.5 my-2 flex-wrap">
-              <span className="text-3xl font-bold font-mono-num text-ink">
-                {upsellReadyCount}
-              </span>
-              <span className="px-2 py-0.5 rounded-full bg-warn-soft text-warn text-[10px] font-semibold">
-                Day 60
-              </span>
-            </div>
-            <span className="text-[11px] text-muted">
-              Top 3 hit → AI Receptionist
-            </span>
-          </div>
-        </div>
-
-        {/* Right: Revenue Bar Chart matching 2x2 height */}
-        <div className="lg:col-span-6 min-w-0 h-full bento-card p-5 flex flex-col justify-between">
-          <div className="flex items-center justify-between gap-3">
-            <div className="flex items-baseline gap-2.5 flex-wrap min-w-0">
-              <span className="text-sm font-semibold text-ink">Pipeline &amp; MRR</span>
-              <span className="text-[11px] text-muted">
-                Live custom retainers by stage
-              </span>
-            </div>
-            <Link
-              href="/onboarding"
-              className="w-9 h-9 shrink-0 rounded-full bg-accent text-white flex items-center justify-center hover:scale-105 transition"
-              title="View revenue breakdown"
-            >
-              <ArrowUpRight className="w-4 h-4" />
-            </Link>
-          </div>
-
-          <div className="grid grid-cols-5 gap-2 sm:gap-3 pt-8 px-1 sm:px-2 mt-2">
-            {pipelineBars.map((bar, i) => {
-              const isLatest = i === pipelineBars.length - 1;
-              return (
-                <div
-                  key={bar.label}
-                  className="min-w-0 flex flex-col items-center gap-2"
-                >
-                  <div className="relative w-full h-44 flex items-end justify-center">
-                    <span
-                      className="absolute left-1/2 -translate-x-1/2 px-2 py-0.5 rounded-md bg-accent-soft border border-line text-[10px] font-mono-num font-semibold text-accent whitespace-nowrap pointer-events-none"
-                      style={{ bottom: `calc(${bar.pct}% + 6px)` }}
-                    >
-                      £{bar.value >= 1000 ? `${(bar.value / 1000).toFixed(1)}k` : bar.value}
-                    </span>
-                    <div
-                      className={
-                        isLatest
-                          ? "w-full max-w-[44px] rounded-t-xl bg-accent"
-                          : "w-full max-w-[44px] rounded-t-xl bg-accent/35"
-                      }
-                      style={{ height: `${bar.pct}%` }}
-                    />
-                  </div>
-                  <span
-                    className={
-                      isLatest
-                        ? "text-[10px] text-ink font-semibold"
-                        : "text-[10px] text-muted"
-                    }
-                  >
-                    {bar.label}
-                  </span>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      </div>
-
-      {/* Bottom Row: My Day Split Cards (6 cols) + Services Donut (6 cols) */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
-        <div className="lg:col-span-6 min-w-0 grid grid-cols-1 sm:grid-cols-2 gap-5 relative">
-          {/* My Day — Google Calendar Calls Today */}
-          <div className="bento-card p-5 flex flex-col justify-between min-h-[176px] min-w-0">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <div className="w-8 h-8 rounded-full bg-accent-soft border border-line flex items-center justify-center text-accent">
-                  <Check className="w-4 h-4" />
-                </div>
-                {calendarConnected && (
-                  <span className="px-2 py-0.5 rounded-full bg-accent-soft border border-line text-[10px] font-medium text-accent">
-                    Live
-                  </span>
-                )}
-              </div>
-              <Link
-                href="/calendar"
-                className="sm:hidden w-8 h-8 rounded-full bg-accent text-white flex items-center justify-center"
-                title="Open My Day Calendar"
-              >
-                <ArrowUpRight className="w-4 h-4" />
-              </Link>
-            </div>
-            <div className="mt-4 min-w-0">
-              <div className="flex items-baseline gap-2 flex-wrap">
-                <span className="text-3xl font-bold font-mono-num text-ink">
-                  {todayCalls.length}
-                </span>
-                <span className="text-sm text-ink">calls today</span>
-              </div>
-              <p className="text-[11px] text-muted mt-1 truncate">
-                {nextCall ? (
-                  <>
-                    Next:{" "}
-                    <span className="text-accent font-medium">
-                      {nextCall.time} · {nextCall.title}
-                    </span>
-                  </>
-                ) : (
-                  "No Google Calendar calls remaining today"
-                )}
-              </p>
-            </div>
-          </div>
-
-          {/* Center overlapping circle */}
-          <Link
-            href="/calendar"
-            className="hidden sm:flex absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-10 w-10 h-10 rounded-full bg-accent text-white items-center justify-center ring-4 ring-canvas shadow-md hover:scale-105 transition"
-            title="Open My Day Calendar"
-          >
-            <ArrowUpRight className="w-4 h-4" />
-          </Link>
-
-          {/* Onboarding Card */}
-          <div className="bento-card p-5 flex flex-col justify-between min-h-[176px] min-w-0">
-            <div className="w-8 h-8 rounded-full bg-accent-soft border border-line flex items-center justify-center text-ink">
-              <User className="w-4 h-4" />
-            </div>
-            <div className="mt-4 min-w-0">
-              <div className="flex items-baseline gap-2 flex-wrap">
-                <span className="text-3xl font-bold font-mono-num text-ink">
-                  {onboardingCount}
-                </span>
-                <span className="text-sm text-ink">onboarding</span>
-              </div>
-              <p className="text-[11px] text-muted mt-1 truncate">
-                {awaitingCms} client{awaitingCms === 1 ? "" : "s"}{" "}
-                <span className="text-danger">awaiting CMS login</span>
-              </p>
-            </div>
-          </div>
-        </div>
-
-        {/* Services Breakdown Donut */}
-        <div className="lg:col-span-6 min-w-0 bento-card p-5 flex flex-col justify-between min-h-[176px]">
-          <div className="flex items-center justify-between gap-3">
-            <div className="flex items-baseline gap-2.5 flex-wrap min-w-0">
-              <span className="text-sm font-semibold text-ink">
-                Services Breakdown
-              </span>
-              <span className="text-[11px] text-muted">
-                Live pipeline &amp; client mix
-              </span>
-            </div>
-            <Link
-              href="/settings"
-              className="w-9 h-9 shrink-0 rounded-full bg-accent text-white flex items-center justify-center hover:scale-105 transition"
-              title="Manage Services"
-            >
-              <ArrowUpRight className="w-4 h-4" />
-            </Link>
-          </div>
-
-          <div className="flex flex-col sm:flex-row items-center gap-6 mt-3">
-            <svg
-              className="w-28 h-28 shrink-0 -rotate-90"
-              viewBox="0 0 36 36"
-              aria-label="Services Breakdown Donut Chart"
-            >
-              <circle
-                cx="18"
-                cy="18"
-                r="14"
-                fill="none"
-                stroke="#EAE3D2"
-                strokeWidth="5"
+            {dueLeads.length === 0 ? (
+              <EmptyState
+                title="No callbacks due"
+                action={
+                  <Link href="/leads" className={buttonClass("secondary", "sm")}>
+                    Open leads
+                  </Link>
+                }
               />
-              {servicesBreakdown.map((seg) => (
-                <circle
-                  key={seg.label}
-                  pathLength={100}
-                  cx="18"
-                  cy="18"
-                  r="14"
-                  fill="none"
-                  stroke={seg.color}
-                  strokeWidth="5"
-                  strokeDasharray={`${seg.pct} 100`}
-                  strokeDashoffset={seg.offset}
-                />
-              ))}
-            </svg>
+            ) : (
+              <ul className="divide-y divide-line">
+                {dueLeads.slice(0, CALLBACK_LIMIT).map((lead) => {
+                  const owner = ownerOf(lead);
+                  const phone = phoneOf(lead);
+                  return (
+                    <li key={lead.id} className="flex min-h-[48px] items-center justify-between gap-4 px-5 py-2 hover:bg-subtle/60">
+                      <Link href="/leads?view=due" className="min-w-0 flex-1">
+                        <div className="truncate text-sm font-medium">{lead.companyName}</div>
+                        {owner && <div className="truncate text-xs text-muted">{owner}</div>}
+                      </Link>
+                      {phone ? (
+                        <a
+                          href={`tel:${phone.replace(/[^\d+]/g, "")}`}
+                          aria-label={`Call ${lead.companyName} on ${phone}`}
+                          className="tabular shrink-0 text-sm text-accent hover:underline"
+                        >
+                          {phone}
+                        </a>
+                      ) : (
+                        <span className="shrink-0 text-xs text-faint">No phone number</span>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </Panel>
 
-            <div className="space-y-2.5 text-xs w-full min-w-0">
-              {servicesBreakdown.map((seg) => (
-                <div
-                  key={seg.label}
-                  className="flex items-center justify-between gap-3 min-w-0"
-                >
-                  <span className="flex items-center gap-2 text-ink min-w-0 truncate">
-                    <span
-                      className="w-2.5 h-2.5 rounded-full shrink-0"
-                      style={{ backgroundColor: seg.color }}
-                    />
-                    <span className="truncate">{seg.label}</span>
-                  </span>
-                  <span className="font-mono-num text-muted shrink-0">
-                    {seg.pct}%
-                  </span>
-                </div>
+          <Panel
+            title="Calls today"
+            flush
+            actions={
+              <Link href="/calendar" className={textLink}>
+                Open calendar
+              </Link>
+            }
+          >
+            {calendarState === "loading" ? (
+              <p role="status" className="px-5 py-4 text-sm text-muted">
+                Loading calendar
+              </p>
+            ) : calendarState === "disconnected" ? (
+              <EmptyState
+                title="Google Calendar not connected"
+                action={
+                  <Link href="/settings" className={buttonClass("secondary", "sm")}>
+                    Connect Google
+                  </Link>
+                }
+              />
+            ) : calendarState === "error" ? (
+              <EmptyState
+                title="Calendar could not be loaded"
+                action={
+                  <Link href="/settings" className={buttonClass("secondary", "sm")}>
+                    Check connection
+                  </Link>
+                }
+              />
+            ) : todayCalls.length === 0 ? (
+              <EmptyState title="No calls on the calendar today" />
+            ) : (
+              <ul className="divide-y divide-line">
+                {todayCalls.map((call) => (
+                  <li key={call.id} className="flex min-h-[48px] items-center gap-4 px-5 py-2 hover:bg-subtle/60">
+                    <span className="tabular w-16 shrink-0 text-sm text-muted">{call.time}</span>
+                    <span className="min-w-0 flex-1 truncate text-sm font-medium">{call.title}</span>
+                    {call.meetLink && (
+                      <a
+                        href={call.meetLink}
+                        target="_blank"
+                        rel="noreferrer"
+                        aria-label={`Join Meet for ${call.title}`}
+                        className={buttonClass("secondary", "sm")}
+                      >
+                        Join Meet
+                      </a>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </Panel>
+        </div>
+
+        <div className="min-w-0 space-y-6">
+          <Panel
+            title="Pipeline by stage"
+            actions={
+              <Link href="/pipeline" className={textLink}>
+                Open pipeline
+              </Link>
+            }
+          >
+            <ul className="space-y-3">
+              {pipeline.map((row) => (
+                <li key={row.label}>
+                  <div className="mb-1 grid grid-cols-[1fr_3rem_5rem] items-baseline gap-2 text-sm">
+                    <span className="truncate">{row.label}</span>
+                    <span className="tabular text-right font-medium">{row.count}</span>
+                    <span className="tabular text-right text-muted">
+                      {row.value === undefined ? "" : money(row.value)}
+                    </span>
+                  </div>
+                  <Progress pct={row.pct} />
+                </li>
               ))}
-            </div>
-          </div>
+            </ul>
+          </Panel>
+
+          <Panel
+            title="Clients in sprint"
+            flush
+            actions={
+              <Link href="/onboarding" className={textLink}>
+                Open clients
+              </Link>
+            }
+          >
+            {awaitingCms > 0 && (
+              <p className="border-b border-line px-5 py-2 text-xs text-warn">
+                <span className="tabular">{awaitingCms}</span> awaiting CMS login
+              </p>
+            )}
+            {clients.length === 0 ? (
+              <EmptyState title="No clients yet" body="Won deals appear here." />
+            ) : (
+              <ul className="divide-y divide-line">
+                {clients.map((c) => (
+                  <li key={c.id} className="px-5 py-3">
+                    <div className="mb-1.5 flex items-baseline justify-between gap-3">
+                      <span className="min-w-0 truncate text-sm font-medium">{c.companyName}</span>
+                      <span className="tabular shrink-0 text-xs text-muted">
+                        Day {c.dayCount}/{c.targetDays}
+                      </span>
+                    </div>
+                    <Progress
+                      pct={(c.dayCount / c.targetDays) * 100}
+                      tone={c.status === "UPSELL_READY" ? "warn" : "accent"}
+                    />
+                  </li>
+                ))}
+              </ul>
+            )}
+          </Panel>
+
+          <Panel
+            title="Services"
+            actions={
+              <Link href="/settings" className={textLink}>
+                Manage services
+              </Link>
+            }
+            flush={serviceMix.length === 0}
+          >
+            {serviceMix.length === 0 ? (
+              <EmptyState title="No leads yet" body="The service mix appears once leads are synced." />
+            ) : (
+              <>
+                <div aria-hidden className="flex h-2 gap-px overflow-hidden rounded-sm bg-subtle">
+                  {serviceMix.map((s) => (
+                    <div key={s.label} className={s.color} style={{ width: `${s.pct}%` }} />
+                  ))}
+                </div>
+                <ul className="mt-3 space-y-2">
+                  {serviceMix.map((s) => (
+                    <li key={s.label} className="flex items-center gap-2 text-sm">
+                      <span aria-hidden className={`h-2 w-2 shrink-0 rounded-sm ${s.color}`} />
+                      <span className="min-w-0 flex-1 truncate">{s.label}</span>
+                      <span className="tabular shrink-0 text-muted">{s.count}</span>
+                      <span className="tabular w-10 shrink-0 text-right text-muted">{Math.round(s.pct)}%</span>
+                    </li>
+                  ))}
+                </ul>
+              </>
+            )}
+          </Panel>
         </div>
       </div>
     </div>

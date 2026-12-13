@@ -276,6 +276,8 @@ export async function createGoogleCalendarEvent(
   const res = await calendar.events.insert({
     calendarId: "primary",
     conferenceDataVersion: 1,
+    // Without this Google adds the guest but never emails the invite.
+    sendUpdates: params.attendeeEmail ? "all" : "none",
     requestBody: {
       summary: params.summary,
       description: params.description,
@@ -304,5 +306,7 @@ export async function deleteGoogleCalendarEvent(
   await calendar.events.delete({
     calendarId: "primary",
     eventId,
+    // Guests were invited by email, so they need the cancellation too.
+    sendUpdates: "all",
   });
 }

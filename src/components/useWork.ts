@@ -8,6 +8,7 @@ export type Data = WorkState;
 export function useWork() {
   const [data, setData] = useState<Data | null>(null);
   const [error, setError] = useState("");
+  const [loadError, setLoadError] = useState("");
   const [now, setNow] = useState<number | null>(null);
   const [skew, setSkew] = useState(0);
 
@@ -18,7 +19,8 @@ export function useWork() {
       const d: Data = await res.json();
       setSkew(Date.parse(d.serverNow) - Date.now());
       setData(d);
-    } catch { setError("Daily Focus needs the database connected (run npm run db:push once)."); }
+      setLoadError("");
+    } catch { setLoadError("Could not load Focus. Retrying…"); }
   }, []);
 
   useEffect(() => {
@@ -37,7 +39,7 @@ export function useWork() {
       return res.ok;
     } catch { setError("Could not reach the server."); return false; }
   };
-  return { data, error, now: now === null ? null : now + skew, send };
+  return { data, error: error || loadError, now: now === null ? null : now + skew, send };
 }
 
 export function unlogged(segments: SegmentDto[], checkIns: CheckInDto[], memberId: string, now: number) {

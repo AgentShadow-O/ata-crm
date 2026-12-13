@@ -1,20 +1,24 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
+import { ChevronLeft, ChevronRight, X } from "lucide-react";
 import { LeadRecord } from "@/lib/demo-data";
 import { useCrm } from "@/components/CrmProvider";
 import { LeadDrawer } from "@/components/LeadDrawer";
-import { ArrowLeft, ArrowRight, X } from "lucide-react";
+import { Button, EmptyState, PageHeader, Panel, Toast, inputClass, money } from "@/components/ui";
 
 type BoardStage = Exclude<LeadRecord["stage"], "CONNECTED" | "CLOSED_LOST">;
 
-const STAGES: { key: BoardStage; label: string; accent: string }[] = [
-  { key: "SHEET_LEAD", label: "1. Sheet Lead", accent: "bg-muted" },
-  { key: "ATTEMPTING", label: "2. Callback / Trying", accent: "bg-warn-bar" },
-  { key: "CALL_BOOKED", label: "3. Call Booked", accent: "bg-accent" },
-  { key: "PROPOSAL", label: "4. Proposal Sent", accent: "bg-accent-hover" },
-  { key: "CLOSED_WON", label: "5. Won → Onboarding", accent: "bg-ok" },
+// Sheet-synced leads carry a placeholder price, so only later stages show money.
+const STAGES: { key: BoardStage; label: string; priced: boolean }[] = [
+  { key: "SHEET_LEAD", label: "Sheet lead", priced: false },
+  { key: "ATTEMPTING", label: "Callback", priced: false },
+  { key: "CALL_BOOKED", label: "Call booked", priced: true },
+  { key: "PROPOSAL", label: "Proposal sent", priced: true },
+  { key: "CLOSED_WON", label: "Won", priced: true },
 ];
+
+const PAGE_SIZE = 25;
 
 // "CONNECTED" is a real DB stage with no column of its own: it sits with
 // the callback/trying column so those deals never silently disappear.
@@ -24,13 +28,24 @@ function boardStage(stage: LeadRecord["stage"]): BoardStage | null {
   return stage;
 }
 
+const iconBtn =
+  "inline-flex h-7 w-7 items-center justify-center rounded-md text-muted transition-colors hover:bg-subtle hover:text-ink";
+
 export default function PipelinePage() {
-  const { leads: deals, updateLead } = useCrm();
+  const { leads: deals, updateLead, leadsLoaded } = useCrm();
 
   const [query, setQuery] = useState("");
   const [openId, setOpenId] = useState<string | null>(null);
   const [undo, setUndo] = useState<{ deal: LeadRecord; text: string } | null>(null);
   const [showLost, setShowLost] = useState(false);
+  const [limits, setLimits] = useState<Partial<Record<BoardStage, number>>>({});
+  const [notice, setNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!notice) return;
+    const t = setTimeout(() => setNotice(null), 3000);
+    return () => clearTimeout(t);
+  }, [notice]);
 
   const { byStage, lost } = useMemo(() => {
     const map = new Map<BoardStage, LeadRecord[]>(STAGES.map((s) => [s.key, []]));
@@ -45,6 +60,8 @@ export default function PipelinePage() {
     return { byStage: map, lost: gone };
   }, [deals, query]);
 
+  const open = STAGES.reduce((n, s) => n + (byStage.get(s.key)?.length ?? 0), 0);
+
   const move = (deal: LeadRecord, stage: LeadRecord["stage"]) => {
     if (deal.stage === stage || boardStage(deal.stage) === stage) return;
     const statusLabel: LeadRecord["statusLabel"] =
@@ -57,93 +74,157 @@ export default function PipelinePage() {
     const next = STAGES[STAGES.findIndex((s) => s.key === boardStage(deal.stage)) + by];
     if (next) move(deal, next.key);
   };
-  const iconBtn = "p-1 rounded-md bg-surface border border-line text-accent hover:bg-accent hover:text-white transition";
+
+  if (!leadsLoaded) {
+    return (
+      <div className="space-y-6">
+        <PageHeader title="Pipeline" />
+        <p role="status" className="text-sm text-muted">Loading</p>
+      </div>
+    );
+  }
 
   return (
-    <div className="space-y-5">
-      <div>
-        <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-ink">
-          Sales Pipeline (Kanban)
-        </h1>
-        <p className="text-xs text-muted mt-1">
-          Custom-priced deals from Google Sheets cold calls through Client Onboarding.
-          Drag cards between stages or use the arrows. Click a name for details.
-        </p>
-      </div>
+    <div className="min-w-0 space-y-6">
+      <PageHeader
+        title="Pipeline"
+        meta={<span className="tabular">{open.toLocaleString("en-GB")} {open === 1 ? "deal" : "deals"}</span>}
+        actions={
+          <>
+            <input
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Filter deals"
+              aria-label="Filter deals"
+              className={`${inputClass} w-56`}
+            />
+            <Button aria-expanded={showLost} onClick={() => setShowLost(!showLost)}>
+              Lost <span className="tabular text-muted">{lost.length}</span>
+            </Button>
+          </>
+        }
+      />
 
-      <div className="flex flex-wrap items-center gap-2 text-xs">
-        <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Filter deals" aria-label="Filter deals" className="bg-surface border border-line rounded-lg px-3 py-2" />
-        <button className="underline text-muted" onClick={() => setShowLost(!showLost)}>Lost ({lost.length})</button>
-        {undo && (
-          <span role="status" className="ml-auto">
-            {undo.text}{" "}
-            <button className="underline text-accent" onClick={() => { void updateLead(undo.deal, "Undid stage move"); setUndo(null); }}>Undo</button>
-          </span>
-        )}
-      </div>
-      {showLost && lost.map((d) => (
-        <div key={d.id} className="text-xs">{d.companyName} <button className="underline text-accent" onClick={() => move(d, "ATTEMPTING")}>Reopen</button></div>
-      ))}
+      {showLost && (
+        <Panel title="Lost deals" flush>
+          {lost.length === 0 ? (
+            <EmptyState title="No lost deals" />
+          ) : (
+            <ul className="max-h-72 divide-y divide-line overflow-y-auto">
+              {lost.map((d) => (
+                <li key={d.id} className="flex h-12 items-center justify-between gap-3 px-5 hover:bg-subtle/60">
+                  <button type="button" onClick={() => setOpenId(d.id)} className="min-w-0 truncate text-left text-sm hover:underline">
+                    {d.companyName}
+                  </button>
+                  <Button size="sm" onClick={() => move(d, "ATTEMPTING")}>Reopen</Button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </Panel>
+      )}
 
-      <div className="grid grid-cols-1 md:grid-cols-5 gap-4">
+      <div className="flex gap-3 overflow-x-auto pb-2">
         {STAGES.map((stage) => {
           const items = byStage.get(stage.key) ?? [];
-          const stageMrr = items.reduce((s, d) => s + d.customMrr, 0);
+          const limit = limits[stage.key] ?? PAGE_SIZE;
+          const hidden = items.length - limit;
 
           return (
-            <div key={stage.key} className="bento-card overflow-hidden flex flex-col min-w-0"
+            <section
+              key={stage.key}
+              aria-label={stage.label}
+              className="flex min-w-[180px] flex-1 basis-0 flex-col rounded-lg border border-line bg-subtle"
               onDragOver={(e) => e.preventDefault()}
-              onDrop={(e) => { const d = deals.find((x) => x.id === e.dataTransfer.getData("text/plain")); if (d) move(d, stage.key); }}>
-              <div className={`h-1.5 w-full ${stage.accent}`} />
-              <div className="p-3.5 min-h-[48px] border-b border-line flex items-center justify-between gap-2">
-                <span className="text-xs font-semibold text-ink whitespace-nowrap truncate">
-                  {stage.label}
-                </span>
-                <span className="font-mono-num text-[11px] text-accent whitespace-nowrap">
-                  £{stageMrr.toLocaleString()}
-                </span>
-              </div>
+              onDrop={(e) => {
+                const d = deals.find((x) => x.id === e.dataTransfer.getData("text/plain"));
+                if (d) move(d, stage.key);
+              }}
+            >
+              <header className="px-3 pb-2 pt-3">
+                <div className="flex items-baseline justify-between gap-2">
+                  <h2 className="truncate text-sm font-semibold">{stage.label}</h2>
+                  <span className="tabular text-xs text-muted">{items.length.toLocaleString("en-GB")}</span>
+                </div>
+                <div className="tabular h-4 text-xs text-muted">
+                  {stage.priced && items.length > 0 && `${money(items.reduce((s, d) => s + d.customMrr, 0))}/mo`}
+                </div>
+              </header>
 
-              <div className="p-3 space-y-2.5 flex-1">
-                {items.length === 0 && (
-                  <div className="text-[11px] text-muted text-center py-4">No deals</div>
-                )}
-                {items.map((deal) => (
-                  <div
+              <div className="flex-1 space-y-2 px-2 pb-2">
+                {items.length === 0 && <p className="py-6 text-center text-xs text-faint">No deals</p>}
+                {items.slice(0, limit).map((deal) => (
+                  <article
                     key={deal.id}
                     draggable
                     onDragStart={(e) => e.dataTransfer.setData("text/plain", deal.id)}
-                    className="p-3 rounded-xl bg-subtle border border-line space-y-2"
+                    className="cursor-grab rounded-md border border-line bg-surface px-3 pb-1.5 pt-2.5 hover:border-line-strong active:cursor-grabbing"
                   >
-                    <button onClick={() => setOpenId(deal.id)} className="block text-left text-xs font-semibold text-ink break-words hover:underline">
+                    <button
+                      type="button"
+                      onClick={() => setOpenId(deal.id)}
+                      className="block max-w-full break-words text-left text-sm font-medium hover:underline"
+                    >
                       {deal.companyName}
                     </button>
-                    <div className="text-[11px] text-muted">{deal.servicePitch}</div>
-                    <div className="flex items-center justify-between pt-1">
-                      <span className="font-mono-num text-[11px] text-ok">
-                        £{deal.customMrr.toLocaleString()}/mo
-                      </span>
-                      <span className="flex gap-1">
-                        {stage.key !== "SHEET_LEAD" && (
-                          <button onClick={() => step(deal, -1)} className={iconBtn} title="Move back" aria-label={`Move ${deal.companyName} back`}><ArrowLeft className="w-3 h-3" /></button>
-                        )}
-                        {stage.key !== "CLOSED_WON" && (
-                          <>
-                            <button onClick={() => move(deal, "CLOSED_LOST")} className={iconBtn} title="Mark lost" aria-label={`Mark ${deal.companyName} lost`}><X className="w-3 h-3" /></button>
-                            <button onClick={() => step(deal, 1)} className={iconBtn} title="Advance stage" aria-label={`Advance ${deal.companyName}`}><ArrowRight className="w-3 h-3" /></button>
-                          </>
-                        )}
-                      </span>
+                    {stage.priced && (
+                      <div className="mt-0.5 text-xs text-muted">
+                        <div className="truncate" title={deal.servicePitch}>{deal.servicePitch}</div>
+                        <div className="tabular text-ink">{money(deal.customMrr)}/mo</div>
+                      </div>
+                    )}
+                    <div className="-mr-1.5 mt-1 flex justify-end gap-0.5">
+                      {stage.key !== "SHEET_LEAD" && (
+                        <button type="button" onClick={() => step(deal, -1)} className={iconBtn} title="Move back" aria-label={`Move ${deal.companyName} back`}>
+                          <ChevronLeft className="h-4 w-4" />
+                        </button>
+                      )}
+                      {stage.key !== "CLOSED_WON" && (
+                        <>
+                          <button type="button" onClick={() => move(deal, "CLOSED_LOST")} className={iconBtn} title="Mark lost" aria-label={`Mark ${deal.companyName} lost`}>
+                            <X className="h-3.5 w-3.5" />
+                          </button>
+                          <button type="button" onClick={() => step(deal, 1)} className={iconBtn} title="Advance stage" aria-label={`Advance ${deal.companyName}`}>
+                            <ChevronRight className="h-4 w-4" />
+                          </button>
+                        </>
+                      )}
                     </div>
-                  </div>
+                  </article>
                 ))}
+                {hidden > 0 && (
+                  <Button
+                    size="sm"
+                    className="tabular w-full"
+                    onClick={() => setLimits((l) => ({ ...l, [stage.key]: limit + PAGE_SIZE }))}
+                  >
+                    Show more ({hidden.toLocaleString("en-GB")} hidden)
+                  </Button>
+                )}
               </div>
-            </div>
+            </section>
           );
         })}
       </div>
+
+      {undo && (
+        <div
+          role="status"
+          className="fixed bottom-5 left-1/2 z-40 flex w-max max-w-[calc(100vw-2rem)] -translate-x-1/2 items-center gap-3 rounded-lg border border-line-strong bg-surface py-2 pl-4 pr-2 text-sm shadow-pop"
+        >
+          <span className="min-w-0 truncate">{undo.text}</span>
+          <Button size="sm" onClick={() => { void updateLead(undo.deal, "Undid stage move"); setUndo(null); }}>
+            Undo
+          </Button>
+          <button type="button" onClick={() => setUndo(null)} className={iconBtn} aria-label="Dismiss">
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
+
       <LeadDrawer lead={deals.find((d) => d.id === openId) ?? null} onClose={() => setOpenId(null)}
-        onUpdateLead={(u, note) => void updateLead(u, note)} onNotify={() => {}} />
+        onUpdateLead={(u, note) => void updateLead(u, note)} onNotify={setNotice} />
+      <Toast message={notice} />
     </div>
   );
 }

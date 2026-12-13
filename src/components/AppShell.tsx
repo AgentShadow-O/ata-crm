@@ -3,29 +3,20 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
+import { Bell, Calendar, Kanban, LayoutDashboard, Phone, Search, Settings, Timer, Users } from "lucide-react";
 import { WorkNudge } from "@/components/WorkNudge";
 import { useCrm } from "@/components/CrmProvider";
-import {
-  Clock,
-  ClipboardList,
-  Kanban,
-  LayoutGrid,
-  Calendar,
-  Settings,
-  Search,
-  Bell,
-  Sparkles,
-  Timer,
-} from "lucide-react";
+import { isCallbackDue } from "@/lib/leads";
 
+// Order matters: Alt+1…7 jumps to these.
 const NAV_ITEMS = [
-  { href: "/", label: "Overview (My Day)", icon: Clock },
-  { href: "/leads", label: "Cold Call & Sheet Sync", icon: ClipboardList },
-  { href: "/pipeline", label: "Sales Pipeline", icon: Kanban },
-  { href: "/onboarding", label: "Onboarding & 60-Day", icon: LayoutGrid },
-  { href: "/work", label: "Daily Focus", icon: Timer },
-  { href: "/calendar", label: "Google Calendar", icon: Calendar },
-  { href: "/settings", label: "Services & Google Auth", icon: Settings },
+  { href: "/", label: "Today", icon: LayoutDashboard },
+  { href: "/leads", label: "Leads", icon: Phone },
+  { href: "/pipeline", label: "Pipeline", icon: Kanban },
+  { href: "/onboarding", label: "Clients", icon: Users },
+  { href: "/work", label: "Focus", icon: Timer },
+  { href: "/calendar", label: "Calendar", icon: Calendar },
+  { href: "/settings", label: "Settings", icon: Settings },
 ];
 
 export function AppShell({ children }: { children: React.ReactNode }) {
@@ -46,9 +37,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (!showNotif) return;
     const onDown = (e: MouseEvent) => {
-      if (notifRef.current && !notifRef.current.contains(e.target as Node)) {
-        setShowNotif(false);
-      }
+      if (notifRef.current && !notifRef.current.contains(e.target as Node)) setShowNotif(false);
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") setShowNotif(false);
@@ -73,28 +62,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     return () => document.removeEventListener("keydown", onKey);
   }, [router]);
 
-  // Alerts are derived from live CRM data (previously hard-coded text).
   const alerts = useMemo(() => {
-    const list: { id: string; label: string; text: string; tone: "accent" | "danger" }[] = [];
-    clients
+    const list: { id: string; title: string; text: string; href: string }[] = clients
       .filter((c) => c.status === "UPSELL_READY")
-      .forEach((c) =>
-        list.push({
-          id: `up-${c.id}`,
-          label: "Day-60 Upsell:",
-          text: `${c.companyName} is ready — pitch the AI Receptionist.`,
-          tone: "accent",
-        })
-      );
-    const callbacks = leads.filter((l) => l.statusLabel === "callback").length;
-    if (callbacks > 0) {
-      list.push({
-        id: "callbacks",
-        label: "Callbacks due:",
-        text: `${callbacks} lead${callbacks === 1 ? "" : "s"} waiting for a follow-up call.`,
-        tone: "danger",
-      });
-    }
+      .map((c) => ({ id: `up-${c.id}`, title: c.companyName, text: "Day 60 reached. Pitch the AI Receptionist.", href: "/onboarding" }));
+    const due = leads.filter((l) => isCallbackDue(l)).length;
+    if (due > 0) list.unshift({ id: "callbacks", title: `${due} callback${due === 1 ? "" : "s"} due`, text: "Open the call queue.", href: "/leads?view=due" });
     return list;
   }, [clients, leads]);
 
@@ -105,144 +78,90 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   };
 
   return (
-    <div className="min-h-screen flex bg-canvas text-ink relative">
-      {/* Slim 68px Icon-Only Left Rail */}
-      <aside className="w-[68px] shrink-0 bg-surface border-r border-line flex flex-col items-center justify-between py-5 sticky top-0 h-screen z-20">
-        <div className="flex flex-col items-center gap-6">
-          <Link
-            href="/"
-            className="w-10 h-10 rounded-full bg-accent flex items-center justify-center text-xs font-bold tracking-tight text-white"
-            title="ATA Consulting CRM"
-          >
-            ATA
-          </Link>
-
-          <nav className="flex flex-col items-center gap-2.5" aria-label="Primary">
-            {NAV_ITEMS.map((item) => {
-              const Icon = item.icon;
-              const active =
-                item.href === "/"
-                  ? pathname === "/"
-                  : pathname.startsWith(item.href);
-              return (
-                <Link
-                  key={item.href}
-                  href={item.href}
-                  title={item.label}
-                  aria-label={item.label}
-                  aria-current={active ? "page" : undefined}
-                  className={
-                    active
-                      ? "w-10 h-10 rounded-xl bg-accent text-white flex items-center justify-center transition"
-                      : "w-10 h-10 rounded-xl text-muted hover:text-ink hover:bg-subtle flex items-center justify-center transition"
-                  }
-                >
-                  <Icon className="w-4 h-4" />
-                </Link>
-              );
-            })}
-          </nav>
-        </div>
-
-        <Link
-          href="/settings"
-          title={googleEmail ? `Connected: ${googleEmail}` : "Connect Google"}
-          aria-label={googleEmail ? `Connected: ${googleEmail}` : "Connect Google"}
-          className="w-10 h-10 rounded-xl text-muted hover:text-accent hover:bg-subtle flex items-center justify-center transition"
-        >
-          <Sparkles className="w-4 h-4" />
+    <div className="flex min-h-screen bg-canvas text-ink">
+      <aside className="sticky top-0 z-20 flex h-screen w-14 shrink-0 flex-col bg-sidebar px-2 py-4 lg:w-56 lg:px-3">
+        <Link href="/" className="mb-6 flex items-center gap-2.5 px-1" aria-label="ATA Consulting CRM">
+          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-canvas text-xs font-bold text-sidebar">ATA</span>
+          <span className="hidden text-sm font-semibold text-white lg:block">ATA Consulting</span>
         </Link>
+
+        <nav className="flex flex-1 flex-col gap-0.5" aria-label="Primary">
+          {NAV_ITEMS.map((item) => {
+            const Icon = item.icon;
+            const active = item.href === "/" ? pathname === "/" : pathname.startsWith(item.href);
+            return (
+              <Link
+                key={item.href}
+                href={item.href}
+                title={item.label}
+                aria-label={item.label}
+                aria-current={active ? "page" : undefined}
+                className={`flex h-9 items-center justify-center gap-3 rounded-md text-sm font-medium transition-colors lg:justify-start lg:px-2.5 ${
+                  active ? "bg-sidebar-hover text-white" : "text-sidebar-text hover:bg-sidebar-hover hover:text-white"
+                } ${item.href === "/settings" ? "mt-auto" : ""}`}
+              >
+                <Icon className="h-4 w-4 shrink-0" strokeWidth={1.75} />
+                <span className="hidden lg:block">{item.label}</span>
+              </Link>
+            );
+          })}
+        </nav>
       </aside>
 
-      {/* Main Content Area */}
-      <div className="flex-1 flex flex-col min-w-0 relative z-10">
-        <header className="px-6 py-4 flex items-center justify-between gap-4 max-w-[1440px] mx-auto w-full">
-          <div className="flex items-center gap-4 flex-1 max-w-xl">
-            <form onSubmit={handleSearchSubmit} className="relative flex-1 max-w-xs" role="search">
-              <Search className="w-4 h-4 text-muted absolute left-3.5 top-1/2 -translate-y-1/2" />
-              <input
-                type="text"
-                value={searchValue}
-                onChange={(e) => setSearchValue(e.target.value)}
-                placeholder="Search leads, clients (Enter)..."
-                aria-label="Search leads"
-                className="w-full bg-surface border border-line rounded-full pl-9 pr-4 py-2 text-xs text-ink focus:outline-none focus:border-accent"
-              />
-            </form>
-            <span className="hidden sm:inline text-xs text-muted">
-              ATA Consulting · Local SEO, AEO, GEO & AI
-            </span>
-          </div>
+      <div className="flex min-w-0 flex-1 flex-col">
+        <header className="sticky top-0 z-30 flex h-14 items-center justify-between gap-4 border-b border-line bg-canvas px-4 sm:px-8">
+          <form onSubmit={handleSearchSubmit} className="relative w-full max-w-sm" role="search">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-faint" />
+            <input
+              type="text"
+              value={searchValue}
+              onChange={(e) => setSearchValue(e.target.value)}
+              placeholder="Search leads   /"
+              aria-label="Search leads"
+              className="h-9 w-full rounded-md border border-line bg-surface pl-9 pr-3 text-sm focus:border-accent focus:outline-none"
+            />
+          </form>
 
-          <div className="flex items-center gap-2.5 relative" ref={notifRef}>
-            <Link
-              href="/settings"
-              className={`hidden md:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-medium border transition ${
-                googleEmail
-                  ? "bg-ok-soft border-ok/30 text-ok"
-                  : "bg-accent-soft border-accent/30 text-accent hover:bg-subtle"
-              }`}
-            >
-              <span
-                className={`w-1.5 h-1.5 rounded-full ${
-                  googleEmail ? "bg-ok" : "bg-accent"
-                }`}
-              />
-              {googleEmail ? `Google: ${googleEmail}` : "Connect Google"}
+          <div className="relative flex shrink-0 items-center gap-3" ref={notifRef}>
+            <Link href="/settings" className="hidden items-center gap-1.5 text-xs text-muted hover:text-ink md:inline-flex">
+              <span aria-hidden className={`h-1.5 w-1.5 rounded-full ${googleEmail ? "bg-ok" : "bg-warn-bar"}`} />
+              {googleEmail ?? "Connect Google"}
             </Link>
-
             <button
               type="button"
               onClick={() => setShowNotif((v) => !v)}
               aria-expanded={showNotif}
               aria-label="Notifications"
-              className="w-9 h-9 rounded-full bg-surface border border-line flex items-center justify-center text-muted hover:text-ink transition relative"
               title="Notifications"
+              className="relative flex h-9 w-9 items-center justify-center rounded-md text-muted hover:bg-subtle hover:text-ink"
             >
-              <Bell className="w-4 h-4" />
-              {alerts.length > 0 && (
-                <span className="w-2 h-2 rounded-full bg-accent absolute top-1.5 right-2" />
-              )}
+              <Bell className="h-4 w-4" />
+              {alerts.length > 0 && <span className="absolute right-2 top-2 h-1.5 w-1.5 rounded-full bg-danger" />}
             </button>
 
             {showNotif && (
-              <div className="absolute right-0 top-12 w-72 bento-card p-4 space-y-2.5 z-50 text-xs">
-                <div className="font-semibold text-ink">Today&apos;s Alerts</div>
+              <div className="absolute right-0 top-11 w-80 overflow-hidden rounded-lg border border-line bg-surface shadow-pop">
                 {alerts.length === 0 ? (
-                  <div className="p-2.5 rounded-xl bg-subtle text-muted">
-                    You&apos;re all caught up.
-                  </div>
+                  <p className="p-4 text-sm text-muted">Nothing needs attention.</p>
                 ) : (
-                  alerts.map((a) => (
-                    <div
-                      key={a.id}
-                      className="p-2.5 rounded-xl bg-subtle border border-line text-ink"
-                    >
-                      <strong className={a.tone === "danger" ? "text-danger" : "text-accent"}>
-                        {a.label}
-                      </strong>{" "}
-                      {a.text}
-                    </div>
-                  ))
+                  <ul className="divide-y divide-line">
+                    {alerts.map((a) => (
+                      <li key={a.id}>
+                        <Link href={a.href} onClick={() => setShowNotif(false)} className="block px-4 py-3 hover:bg-subtle">
+                          <div className="text-sm font-medium">{a.title}</div>
+                          <div className="text-xs text-muted">{a.text}</div>
+                        </Link>
+                      </li>
+                    ))}
+                  </ul>
                 )}
               </div>
             )}
-
-            <Link
-              href="/settings"
-              className="w-9 h-9 rounded-full bg-accent flex items-center justify-center text-xs font-semibold text-white"
-              title="ATA Consulting"
-              aria-label="Account settings"
-            >
-              AC
-            </Link>
           </div>
         </header>
 
         <WorkNudge />
-        <main className="px-6 pb-10 max-w-[1440px] mx-auto w-full flex-1">
-          {children}
-        </main>
+        <main className="mx-auto w-full max-w-[1320px] flex-1 px-4 py-6 sm:px-8">{children}</main>
       </div>
     </div>
   );

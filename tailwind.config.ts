@@ -1,15 +1,8 @@
 import type { Config } from "tailwindcss";
 
 /**
- * Warm Linen + Teal palette
- *   canvas  #FAF7F2  page background
- *   surface #FFFFFF  cards, tables
- *   subtle  #F3EEE4  subtle fill / hover
- *   line    #E6DFD1  borders
- *   ink     #26221D  primary text
- *   muted   #6B6459  secondary text
- *   accent  #2F6F6B  primary / buttons   (hover #255A57)
- * Status colours are kept deliberately distinct from the teal accent.
+ * Warm Linen + Teal. Teal is reserved for primary actions and active state;
+ * status colours are deliberately distinct from it.
  */
 const config: Config = {
   content: [
@@ -22,18 +15,29 @@ const config: Config = {
       colors: {
         canvas: "#FAF7F2",
         surface: "#FFFFFF",
-        subtle: "#F3EEE4",
-        line: "#E6DFD1",
-        ink: "#26221D",
-        muted: "#6B6459",
-        accent: {
-          DEFAULT: "#2F6F6B",
-          hover: "#255A57",
-          soft: "#E3EEEC",
-        },
-        ok: { DEFAULT: "#2F7A4B", soft: "#E3F1E7" },
-        warn: { DEFAULT: "#9A6200", soft: "#FBEFD2", bar: "#C08A3E" },
-        danger: { DEFAULT: "#B4412F", soft: "#F8E3DD" },
+        subtle: "#F4F0E8",
+        line: { DEFAULT: "#E8E2D6", strong: "#D5CCBC" },
+        ink: "#1E1B17",
+        muted: "#655F55",
+        faint: "#8C8578",
+        accent: { DEFAULT: "#2F6F6B", hover: "#255A57", soft: "#E6EFED" },
+        sidebar: { DEFAULT: "#132B29", hover: "#1C3B38", text: "#A9BFBB" },
+        ok: { DEFAULT: "#2F7A4B", soft: "#E6F1E9" },
+        warn: { DEFAULT: "#8F5B00", soft: "#FAEFD6", bar: "#C08A3E" },
+        danger: { DEFAULT: "#A93B2A", soft: "#F7E5E0" },
+      },
+      fontFamily: {
+        sans: ["var(--font-sans)", "system-ui", "sans-serif"],
+      },
+      fontSize: {
+        xs: ["12px", "16px"],
+        sm: ["13px", "20px"],
+        base: ["15px", "22px"],
+        xl: ["22px", { lineHeight: "28px", letterSpacing: "-0.015em" }],
+        "3xl": ["30px", { lineHeight: "36px", letterSpacing: "-0.025em" }],
+      },
+      boxShadow: {
+        pop: "0 16px 48px -12px rgba(30, 27, 23, 0.22)",
       },
     },
   },

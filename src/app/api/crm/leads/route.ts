@@ -1,10 +1,22 @@
 import { NextRequest, NextResponse } from "next/server";
+import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { LeadRecord } from "@/lib/demo-data";
+import { CALL_OUTCOMES, CallOutcome, endsFollowUp, stageForOutcome } from "@/lib/leads";
 
 export const maxDuration = 60;
 
 const MAX_LEADS = 1000;
+
+const STAGES: LeadRecord["stage"][] = [
+  "SHEET_LEAD",
+  "ATTEMPTING",
+  "CONNECTED",
+  "CALL_BOOKED",
+  "PROPOSAL",
+  "CLOSED_WON",
+  "CLOSED_LOST",
+];
 
 export async function POST(req: NextRequest) {
   try {
@@ -16,7 +28,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "leads array required" }, { status: 400 });
     }
 
-    const slice = leads.slice(0, MAX_LEADS);
+    const slice = leads.filter((l) => l.sheetTab?.trim().toLowerCase() !== "list").slice(0, MAX_LEADS);
     const tabName = slice[0]?.sheetTab || "Manchester";
 
     // Single query to find already-saved companies in this tab
@@ -101,17 +113,28 @@ export async function POST(req: NextRequest) {
 
 export async function PATCH(req: NextRequest) {
   try {
-    const { companyId, stage, servicePitch, customMrr, note } =
-      (await req.json()) as {
-        companyId: string;
-        stage?: string;
-        servicePitch?: string;
-        customMrr?: number;
-        note?: string;
-      };
+    const body = (await req.json()) as {
+      companyId: string;
+      stage?: LeadRecord["stage"];
+      servicePitch?: string;
+      customMrr?: number;
+      note?: string;
+      outcome?: CallOutcome;
+      nextActionAt?: string | null;
+    };
+    const { companyId, servicePitch, customMrr, note, outcome, nextActionAt } = body;
 
     if (!companyId) {
       return NextResponse.json({ error: "companyId required" }, { status: 400 });
+    }
+    if (body.stage && !STAGES.includes(body.stage)) {
+      return NextResponse.json({ error: "Unknown stage" }, { status: 400 });
+    }
+    if (outcome && !CALL_OUTCOMES.some((o) => o.value === outcome)) {
+      return NextResponse.json({ error: "Unknown call outcome" }, { status: 400 });
+    }
+    if (nextActionAt && Number.isNaN(Date.parse(nextActionAt))) {
+      return NextResponse.json({ error: "nextActionAt must be an ISO date or null" }, { status: 400 });
     }
 
     const company = await prisma.company.findUnique({
@@ -124,25 +147,72 @@ export async function PATCH(req: NextRequest) {
     }
 
     const deal = await prisma.deal.findFirst({ where: { companyId } });
-    if (deal) {
-      await prisma.deal.update({
-        where: { id: deal.id },
-        data: {
-          ...(stage ? { stage } : {}),
-          ...(servicePitch ? { title: servicePitch } : {}),
-          ...(typeof customMrr === "number" && Number.isFinite(customMrr)
-            ? { customMrr }
-            : {}),
-          ...(stage ? { closedAt: stage === "CLOSED_WON" || stage === "CLOSED_LOST" ? new Date() : null } : {}),
-        },
-      });
+    // A call outcome must never pull a won client back and drop their onboarding.
+    if (outcome && deal?.stage === "CLOSED_WON") {
+      return NextResponse.json(
+        { error: "This lead is already a client, so a call outcome can't change its stage." },
+        { status: 409 }
+      );
     }
 
-    // Winning a deal turns the company into an onboarding client; moving it back removes onboarding.
+    const stage = outcome ? stageForOutcome(outcome) : body.stage;
+    const stageChanged = Boolean(stage && deal && stage !== deal.stage);
+
+    // undefined = leave the date alone.
+    let nextActionDate: Date | null | undefined;
+    if (outcome) {
+      nextActionDate = endsFollowUp(stage!)
+        ? null
+        : new Date(nextActionAt ?? Date.now() + 86_400_000);
+    } else if (nextActionAt !== undefined) {
+      nextActionDate = nextActionAt === null ? null : new Date(nextActionAt);
+    } else if (stageChanged && endsFollowUp(stage!)) {
+      nextActionDate = null;
+    }
+
+    const writes: Prisma.PrismaPromise<unknown>[] = [];
+
+    if (deal) {
+      const data: Prisma.DealUpdateInput = {
+        ...(stageChanged
+          ? {
+              stage,
+              closedAt: stage === "CLOSED_WON" || stage === "CLOSED_LOST" ? new Date() : null,
+            }
+          : {}),
+        ...(servicePitch ? { title: servicePitch } : {}),
+        ...(typeof customMrr === "number" && Number.isFinite(customMrr) ? { customMrr } : {}),
+        ...(nextActionDate !== undefined ? { nextActionDate } : {}),
+      };
+      if (Object.keys(data).length) {
+        writes.push(prisma.deal.update({ where: { id: deal.id }, data }));
+      }
+    }
+
+    // MRR is summed from client retainers, so a new price has to reach them too.
+    if (typeof customMrr === "number" && Number.isFinite(customMrr)) {
+      writes.push(prisma.clientProfile.updateMany({ where: { companyId }, data: { monthlyRetainer: customMrr } }));
+    }
+
+    // Moving a deal away from won removes onboarding.
+    if (stageChanged && stage !== "CLOSED_WON") {
+      writes.push(prisma.clientProfile.deleteMany({ where: { companyId } }));
+    }
+
+    const type = outcome ? "COLD_CALL" : stageChanged ? "STAGE_CHANGE" : note ? "NOTE" : null;
+    if (type) {
+      writes.push(
+        prisma.activity.create({
+          data: { companyId, type, outcome: outcome ?? null, notes: note || null },
+        })
+      );
+    }
+
+    await prisma.$transaction(writes);
+
+    // Winning a deal turns the company into an onboarding client.
     let syncedClient = null;
-    if (stage && stage !== "CLOSED_WON") {
-      await prisma.clientProfile.deleteMany({ where: { companyId } });
-    } else if (stage === "CLOSED_WON") {
+    if (stage === "CLOSED_WON") {
       const existing = await prisma.clientProfile.findUnique({
         where: { companyId },
         include: { company: { include: { contacts: true } }, tasks: true },
@@ -179,16 +249,6 @@ export async function PATCH(req: NextRequest) {
       }
     }
 
-    if (note) {
-      await prisma.activity.create({
-        data: {
-          companyId,
-          type: "COLD_CALL",
-          notes: note,
-        },
-      });
-    }
-
     return NextResponse.json({
       ok: true,
       client: syncedClient
@@ -196,7 +256,7 @@ export async function PATCH(req: NextRequest) {
             id: syncedClient.id,
             companyName: syncedClient.company.name,
             ownerName: syncedClient.company.contacts[0]?.fullName || "Owner",
-            areaCity: syncedClient.company.areaCity || "Manchester",
+            areaCity: syncedClient.company.areaCity || "",
             services: ["Local SEO, AEO & GEO"],
             monthlyRetainer: syncedClient.monthlyRetainer,
             setupFee: 500,

@@ -15,6 +15,8 @@ import {
   LeadRecord,
   ServiceItem,
 } from "@/lib/demo-data";
+import { applyOutcome, CALL_OUTCOMES, CallOutcome, endsFollowUp } from "@/lib/leads";
+import { Toast } from "@/components/ui";
 
 export const DEFAULT_SHEET_URL =
   "https://docs.google.com/spreadsheets/d/1GkKKKrl_nS70MdiEmxyA2uTx30_P6V-0G5T7uh2ZXlU/edit";
@@ -32,8 +34,20 @@ interface CrmContextValue {
   refreshAll: () => Promise<void>;
   leads: LeadRecord[];
   setLeads: React.Dispatch<React.SetStateAction<LeadRecord[]>>;
-  updateLead: (updated: LeadRecord, note?: string) => Promise<void>;
-  saveSyncedLeads: (newLeads: LeadRecord[], spreadsheetId?: string) => Promise<void>;
+  /** False until the first database load has finished. */
+  leadsLoaded: boolean;
+  /** Resolves false (after reverting and telling the user) when the save fails. */
+  updateLead: (updated: LeadRecord, note?: string, opts?: { outcome?: CallOutcome }) => Promise<boolean>;
+  /**
+   * Saves a call outcome, then writes it back to the Google Sheet in the
+   * background; onSheet receives the message to show once that settles.
+   */
+  logCallOutcome: (
+    lead: LeadRecord,
+    outcome: CallOutcome,
+    opts?: { callbackDate?: string; note?: string; sheetDate?: string; onSheet?: (message: string) => void }
+  ) => Promise<boolean>;
+  saveSyncedLeads: (newLeads: LeadRecord[], spreadsheetId?: string) => Promise<boolean>;
   clients: ClientOnboardingRecord[];
   toggleOnboardingTask: (clientId: string, taskId: string) => Promise<void>;
   services: ServiceItem[];
@@ -77,10 +91,20 @@ export function CrmProvider({ children }: { children: React.ReactNode }) {
   const [tabs, setTabs] = useState<string[]>(DEFAULT_TABS);
   const [tabsLoaded, setTabsLoaded] = useState(false);
   const [selectedTab, setSelectedTab] = useState("Manchester");
+  const [leadsLoaded, setLeadsLoaded] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
 
   // Always-fresh mirror of `clients` so async handlers never read stale state.
   const clientsRef = useRef(clients);
   clientsRef.current = clients;
+  const leadsRef = useRef(leads);
+  leadsRef.current = leads;
+
+  useEffect(() => {
+    if (!saveError) return;
+    const timer = setTimeout(() => setSaveError(null), 6000);
+    return () => clearTimeout(timer);
+  }, [saveError]);
 
   const refreshAuth = useCallback(async () => {
     try {
@@ -110,6 +134,8 @@ export function CrmProvider({ children }: { children: React.ReactNode }) {
       if (Array.isArray(data.clients)) setClients(data.clients);
     } catch {
       // keep local/demo state
+    } finally {
+      if (!signal?.aborted) setLeadsLoaded(true);
     }
   }, []);
 
@@ -144,79 +170,156 @@ export function CrmProvider({ children }: { children: React.ReactNode }) {
   }, [refreshAuth, loadBootstrap, refreshAll]);
 
   const updateLead = useCallback(
-    async (updated: LeadRecord, note?: string) => {
-      setLeads((prev) => prev.map((l) => (l.id === updated.id ? updated : l)));
+    async (updated: LeadRecord, note?: string, opts?: { outcome?: CallOutcome }) => {
+      const previous = leadsRef.current.find((l) => l.id === updated.id);
+      const stageChanged = previous?.stage !== updated.stage;
+      const next =
+        stageChanged && !opts?.outcome && endsFollowUp(updated.stage)
+          ? { ...updated, nextActionAt: null, nextCallDate: "Today" }
+          : updated;
+      const previousClients = clientsRef.current;
+      leadsRef.current = leadsRef.current.map((l) => (l.id === next.id ? next : l));
+      setLeads((prev) => prev.map((l) => (l.id === next.id ? next : l)));
 
       // Optimistically reflect Won -> Onboarding or stage revert immediately
-      if (updated.stage === "CLOSED_WON") {
+      if (stageChanged && next.stage === "CLOSED_WON") {
         const exists = clientsRef.current.some(
-          (c) => c.companyName.toLowerCase() === updated.companyName.toLowerCase()
+          (c) => c.companyName.toLowerCase() === next.companyName.toLowerCase()
         );
         if (!exists) {
           const steps = services[0]?.onboardingSteps?.length
             ? services[0].onboardingSteps
             : ["Kickoff call booked", "Access collected", "Live"];
           const optimisticClient: ClientOnboardingRecord = {
-            id: `opt-${updated.id}`,
-            companyName: updated.companyName,
-            ownerName: updated.ownerName,
-            areaCity: updated.areaCity,
-            services: [updated.servicePitch || "Local SEO, AEO & GEO"],
-            monthlyRetainer: updated.customMrr,
-            setupFee: updated.customSetupFee,
+            id: `opt-${next.id}`,
+            companyName: next.companyName,
+            ownerName: next.ownerName,
+            areaCity: next.areaCity,
+            services: [next.servicePitch || "Local SEO, AEO & GEO"],
+            monthlyRetainer: next.customMrr,
+            setupFee: next.customSetupFee,
             status: "ONBOARDING",
             dayCount: 1,
             targetDays: 60,
             aiReceptionistActive: false,
             tasks: steps.map((title, idx) => ({
-              id: `opt-task-${updated.id}-${idx}`,
+              id: `opt-task-${next.id}-${idx}`,
               title,
               completed: false,
             })),
           };
           setClients((prev) => [optimisticClient, ...prev]);
         }
-      } else {
+      } else if (stageChanged) {
         setClients((prev) =>
           prev.filter(
-            (c) => c.companyName.toLowerCase() !== updated.companyName.toLowerCase()
+            (c) => c.companyName.toLowerCase() !== next.companyName.toLowerCase()
           )
         );
       }
+
+      const fail = (message: string) => {
+        // Leave the row alone if a fresh database load has already replaced it.
+        if (previous) {
+          setLeads((prev) => prev.map((l) => (l === next ? previous : l)));
+        }
+        if (stageChanged) setClients(previousClients);
+        setSaveError(message);
+        void loadBootstrap();
+        return false;
+      };
+
+      // Send only what changed, so a note or price edit can never move a stage.
+      const changed = (key: keyof LeadRecord) => !previous || previous[key] !== next[key];
+      const sendDate =
+        Boolean(opts?.outcome) ||
+        Boolean(previous && (previous.nextActionAt ?? null) !== (next.nextActionAt ?? null));
 
       try {
         const res = await fetch("/api/crm/leads", {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            companyId: updated.id,
-            stage: updated.stage,
-            servicePitch: updated.servicePitch,
-            customMrr: updated.customMrr,
+            companyId: next.id,
+            stage: stageChanged ? next.stage : undefined,
+            servicePitch: changed("servicePitch") ? next.servicePitch : undefined,
+            customMrr: changed("customMrr") ? next.customMrr : undefined,
+            nextActionAt: sendDate ? (next.nextActionAt ?? null) : undefined,
+            outcome: opts?.outcome,
             note,
           }),
         });
-        if (res.ok) {
-          const data = await res.json().catch(() => ({}));
-          if (data.client) {
-            setClients((prev) => [
-              data.client,
-              ...prev.filter(
-                (c) =>
-                  c.id !== data.client.id &&
-                  c.companyName.toLowerCase() !==
-                    data.client.companyName.toLowerCase()
-              ),
-            ]);
-          } else {
-            await loadBootstrap();
-          }
+        const data = await res.json().catch(() => ({}));
+        if (res.status === 409 && data.error) return fail(data.error);
+        if (!res.ok) return fail(`Not saved: ${next.companyName}. Try again.`);
+        if (data.persisted === false) {
+          return fail(`Not saved: ${next.companyName} is not in the database yet. Try again shortly.`);
         }
+        if (data.client) {
+          setClients((prev) => [
+            data.client,
+            ...prev.filter(
+              (c) =>
+                c.id !== data.client.id &&
+                c.companyName.toLowerCase() !== data.client.companyName.toLowerCase()
+            ),
+          ]);
+        } else {
+          void loadBootstrap();
+        }
+        return true;
       } catch {
-        // local state already updated
+        return fail(`Not saved: ${next.companyName}. Check your connection and try again.`);
       }
     },
     [loadBootstrap, services]
+  );
+
+  const logCallOutcome = useCallback(
+    async (
+      lead: LeadRecord,
+      outcome: CallOutcome,
+      opts: { callbackDate?: string; note?: string; sheetDate?: string; onSheet?: (message: string) => void } = {}
+    ) => {
+      const current = leadsRef.current.find((l) => l.id === lead.id) ?? lead;
+      if (current.stage === "CLOSED_WON") {
+        setSaveError("This lead is already a client, so a call outcome can't change its stage.");
+        return false;
+      }
+      const next = applyOutcome(current, outcome, opts.callbackDate);
+      if (!(await updateLead(next, opts.note, { outcome }))) return false;
+
+      const { label, sheetLabel } = CALL_OUTCOMES.find((o) => o.value === outcome)!;
+      // Rows 1-2 are headers, so anything lower than 3 is not a real lead row.
+      if (next.sheetRow < 3) {
+        opts.onSheet?.(`Saved: ${label}`);
+        return true;
+      }
+      // Column AC: the meeting or callback date when there is one, otherwise the day of the call.
+      const callDate = next.nextActionAt ? new Date(next.nextActionAt) : new Date();
+      void fetch("/api/sheets/sync", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          sheetUrlOrId: sheetUrl || DEFAULT_SHEET_URL,
+          tabName: next.sheetTab,
+          rowNumber: next.sheetRow,
+          outcome: sheetLabel,
+          callDate: opts.sheetDate ?? callDate.toLocaleDateString("en-GB"),
+        }),
+      })
+        .then((res) => res.ok)
+        .catch(() => false)
+        .then((ok) =>
+          opts.onSheet?.(
+            ok
+              ? `Saved: ${label}. Sheet row ${next.sheetRow} updated.`
+              : `Saved: ${label}. Google Sheet not updated.`
+          )
+        );
+      return true;
+    },
+    [updateLead, sheetUrl]
   );
 
   const saveSyncedLeads = useCallback(
@@ -229,10 +332,15 @@ export function CrmProvider({ children }: { children: React.ReactNode }) {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ leads: newLeads, spreadsheetId }),
         });
-        if (res.ok) await loadBootstrap();
+        if (res.ok) {
+          await loadBootstrap();
+          return true;
+        }
       } catch {
-        // offline / no DB: keep the in-memory rows
+        // reported below
       }
+      setSaveError("Synced rows were not saved to the database. Sync again.");
+      return false;
     },
     [loadBootstrap]
   );
@@ -241,7 +349,8 @@ export function CrmProvider({ children }: { children: React.ReactNode }) {
     async (clientId: string, taskId: string) => {
       const client = clientsRef.current.find((c) => c.id === clientId);
       const task = client?.tasks.find((t) => t.id === taskId);
-      if (!task) return;
+      // Placeholder tasks of a just-won client have no database row yet.
+      if (!task || taskId.startsWith("opt-")) return;
       const nextCompleted = !task.completed;
 
       const apply = (value: boolean) =>
@@ -265,10 +374,10 @@ export function CrmProvider({ children }: { children: React.ReactNode }) {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ taskId, completed: nextCompleted }),
         });
-        // Demo (non-persisted) tasks have no DB row; keep the local toggle.
-        if (!res.ok && res.status >= 500) return;
+        if (!res.ok) throw new Error("save failed");
       } catch {
-        // keep local toggle
+        apply(!nextCompleted);
+        setSaveError("Checklist change was not saved. Try again.");
       }
     },
     []
@@ -309,8 +418,8 @@ export function CrmProvider({ children }: { children: React.ReactNode }) {
         setServices((prev) => prev.filter((s) => s.id !== temp.id));
         return { ok: false, error: data.error || "Could not save service" };
       } catch {
-        // No server/DB reachable: keep the local service for this session.
-        return { ok: true };
+        setServices((prev) => prev.filter((s) => s.id !== temp.id));
+        return { ok: false, error: "Could not save service" };
       }
     },
     []
@@ -323,7 +432,9 @@ export function CrmProvider({ children }: { children: React.ReactNode }) {
       refreshAll,
       leads,
       setLeads,
+      leadsLoaded,
       updateLead,
+      logCallOutcome,
       saveSyncedLeads,
       clients,
       toggleOnboardingTask,
@@ -343,7 +454,9 @@ export function CrmProvider({ children }: { children: React.ReactNode }) {
       refreshAuth,
       refreshAll,
       leads,
+      leadsLoaded,
       updateLead,
+      logCallOutcome,
       saveSyncedLeads,
       clients,
       toggleOnboardingTask,
@@ -356,7 +469,12 @@ export function CrmProvider({ children }: { children: React.ReactNode }) {
     ]
   );
 
-  return <CrmContext.Provider value={value}>{children}</CrmContext.Provider>;
+  return (
+    <CrmContext.Provider value={value}>
+      {children}
+      <Toast message={saveError} tone="danger" />
+    </CrmContext.Provider>
+  );
 }
 
 export function useCrm() {

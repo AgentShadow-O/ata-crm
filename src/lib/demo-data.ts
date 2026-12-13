@@ -24,6 +24,7 @@ export interface LeadRecord {
   stage: "SHEET_LEAD" | "ATTEMPTING" | "CONNECTED" | "CALL_BOOKED" | "PROPOSAL" | "CLOSED_WON" | "CLOSED_LOST";
   statusLabel: "booked" | "callback" | "onboarding" | "top 3 hit" | "sheet lead";
   nextCallDate: string;
+  nextActionAt?: string | null;
   sheetTab: string;
   sheetRow: number;
 }

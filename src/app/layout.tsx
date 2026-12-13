@@ -1,7 +1,10 @@
 import type { Metadata, Viewport } from "next";
+import { Instrument_Sans } from "next/font/google";
 import "./globals.css";
 import { AppShell } from "@/components/AppShell";
 import { CrmProvider } from "@/components/CrmProvider";
+
+const sans = Instrument_Sans({ subsets: ["latin"], variable: "--font-sans", display: "swap" });
 
 export const metadata: Metadata = {
   title: "ATA Consulting CRM",
@@ -9,7 +12,7 @@ export const metadata: Metadata = {
 };
 
 export const viewport: Viewport = {
-  themeColor: "#FAF7F2",
+  themeColor: "#132B29",
 };
 
 export default function RootLayout({
@@ -18,11 +21,8 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" suppressHydrationWarning>
-      <body
-        suppressHydrationWarning
-        className="min-h-screen bg-canvas text-ink"
-      >
+    <html lang="en" className={sans.variable} suppressHydrationWarning>
+      <body suppressHydrationWarning className="min-h-screen bg-canvas font-sans text-sm text-ink">
         <CrmProvider>
           <AppShell>{children}</AppShell>
         </CrmProvider>

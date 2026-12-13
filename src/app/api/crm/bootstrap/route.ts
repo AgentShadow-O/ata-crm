@@ -33,7 +33,10 @@ export async function GET() {
           }))
         : DEFAULT_SERVICES;
 
-    const leads: LeadRecord[] = dbCompanies.map((c) => {
+    // The sheet's "list" tab is an index of cities that was once imported as leads.
+    const businesses = dbCompanies.filter((c) => c.sheetTabName?.toLowerCase() !== "list");
+
+    const leads: LeadRecord[] = businesses.map((c) => {
       const contact = c.contacts[0];
       const deal = c.deals[0];
       const stage = (deal?.stage as LeadRecord["stage"]) || "SHEET_LEAD";
@@ -49,7 +52,7 @@ export async function GET() {
         id: c.id,
         companyName: c.name,
         ownerName: contact?.fullName || "Owner / Director",
-        areaCity: c.areaCity || "Manchester",
+        areaCity: c.areaCity || "",
         phone: contact?.phone || "Not listed",
         phoneType:
           (contact?.phoneType as LeadRecord["phoneType"]) || "UNKNOWN",
@@ -64,24 +67,27 @@ export async function GET() {
         nextCallDate: deal?.nextActionDate
           ? deal.nextActionDate.toLocaleDateString("en-GB")
           : "Today",
+        nextActionAt: deal?.nextActionDate?.toISOString() ?? null,
         sheetTab: c.sheetTabName || "Manchester",
         sheetRow: c.sheetRowNumber || 1,
       };
     });
 
-    const clients = dbClients.map((cp) => ({
+    const clients = dbClients.map((cp) => {
+      const dayCount = Math.max(1, Math.ceil((Date.now() - cp.startDate.getTime()) / 86_400_000));
+      return {
       id: cp.id,
       companyName: cp.company.name,
       ownerName: cp.company.contacts[0]?.fullName || "Owner",
-      areaCity: cp.company.areaCity || "Manchester",
+      areaCity: cp.company.areaCity || "",
       services: ["Local SEO, AEO & GEO"],
       monthlyRetainer: cp.monthlyRetainer,
       setupFee: 500,
-      status: (cp.status as "ONBOARDING" | "SPRINT_60_DAY" | "TOP_3_ACHIEVED" | "UPSELL_READY") || "ONBOARDING",
-      dayCount: Math.max(
-        1,
-        Math.ceil((Date.now() - cp.startDate.getTime()) / 86_400_000)
-      ),
+      status:
+        dayCount >= 60 && !cp.aiReceptionistActive
+          ? "UPSELL_READY"
+          : (cp.status as "ONBOARDING" | "SPRINT_60_DAY" | "TOP_3_ACHIEVED" | "UPSELL_READY") || "ONBOARDING",
+      dayCount,
       targetDays: 60,
       aiReceptionistActive: cp.aiReceptionistActive,
       tasks: cp.tasks.map((t) => ({
@@ -89,7 +95,8 @@ export async function GET() {
         title: t.title,
         completed: t.completed,
       })),
-    }));
+      };
+    });
 
     return NextResponse.json({ services, leads, clients, persisted: true });
   } catch {
