@@ -1,10 +1,11 @@
 "use client";
 import React, { useState } from "react";
-import { Check, ChevronRight } from "lucide-react";
+import { Check, ChevronRight, Plus } from "lucide-react";
 import type { Category, WorkTaskDto } from "@/lib/work-types";
 import type { LeadRecord } from "@/lib/demo-data";
 import type { Data } from "@/components/useWork";
-import { Button, inputClass } from "@/components/ui";
+import { Button, Status, inputClass } from "@/components/ui";
+import { isCallbackDue } from "@/lib/leads";
 import { dayStartMs, estimateVerdict, fmtDuration, taskActualSec, trackedSec } from "@/lib/work-utils";
 
 type Send = (body: object) => Promise<boolean>;
@@ -111,5 +112,100 @@ export function WrapUp({ data, now, memberId, send }: { data: Data; now: number;
         {review && <Button variant="ghost" onClick={() => send({ op: "reopen", memberId, dayKey: data.today })}>Re-open</Button>}
       </div>
     </Disclosure>
+  );
+}
+
+/** Recurring tasks (the daily routine) that one click adds to today. */
+export function Routine({ data, memberId, send, auto, setAuto }: { data: Data; memberId: string; send: Send; auto: boolean; setAuto: (v: boolean) => void }) {
+  const [f, setF] = useState({ title: "", categoryId: "", priority: "SHOULD", estimateMin: "30", shared: false });
+  const mine = data.templates.filter((t) => t.isActive && (t.memberId === memberId || t.memberId === null));
+  const have = new Set(data.tasks.filter((t) => t.memberId === memberId && t.dayKey === data.today).map((t) => t.title.trim().toLowerCase()));
+  const missing = mine.filter((t) => !have.has(t.title.trim().toLowerCase()));
+  return (
+    <Disclosure title={<span>Daily routine <span className="tabular text-sm font-normal text-muted">{mine.length ? `${mine.length - missing.length} of ${mine.length} on today's list` : ""}</span></span>}>
+      {!data.routinesReady ? (
+        <p className="text-sm text-muted">Routines need one more database step: run <code className="break-all">supabase/migrations/20261216000000_settings_and_routines.sql</code> in the Supabase SQL Editor.</p>
+      ) : (
+        <>
+          <p className="text-xs text-muted">Tasks you do every day. Add them once here, then one click puts them on today's list.</p>
+          {mine.length === 0 && <p className="text-sm text-muted">No routine yet. Add your first below, for example "Cold call block, 120 min".</p>}
+          <ul className="space-y-1.5">
+            {mine.map((t) => (
+              <li key={t.id} className="flex items-center gap-2 text-sm">
+                <span className="min-w-0 flex-1 truncate">{t.title}</span>
+                <span className="tabular text-xs text-muted">{t.estimateMin ? fmtDuration(t.estimateMin * 60) : ""}</span>
+                {t.memberId === null && <Status>Both</Status>}
+                {have.has(t.title.trim().toLowerCase()) && <Check aria-label="On today's list" className="h-3.5 w-3.5 text-ok" />}
+                <Button size="sm" variant="ghost" aria-label={`Remove ${t.title}`} onClick={() => send({ op: "deleteTemplate", id: t.id })}>Remove</Button>
+              </li>
+            ))}
+          </ul>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button variant="primary" size="sm" disabled={missing.length === 0} onClick={() => send({ op: "applyRoutine", memberId })}>
+              {missing.length === 0 ? "Routine is on today's list" : `Add ${missing.length} to today`}
+            </Button>
+            <label className="flex items-center gap-1.5 text-xs text-muted">
+              <input type="checkbox" className="accent-accent" checked={auto} onChange={(e) => setAuto(e.target.checked)} />
+              Add automatically when I open Focus on an empty day
+            </label>
+          </div>
+          <form className="flex flex-wrap items-center gap-2 border-t border-line pt-4"
+            onSubmit={(e) => { e.preventDefault(); if (f.title.trim()) void send({ op: "addTemplate", memberId: f.shared ? null : memberId, ...f }).then((ok) => ok && setF({ ...f, title: "" })); }}>
+            <input className={`${inputClass} flex-1 basis-48`} aria-label="Routine task" placeholder="Add a routine task" value={f.title} onChange={(e) => setF({ ...f, title: e.target.value })} />
+            <select className={`${inputClass} w-36`} aria-label="Routine category" value={f.categoryId} onChange={(e) => setF({ ...f, categoryId: e.target.value })}>
+              <option value="">Category</option>{data.categories.filter((c) => c.isActive).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+            </select>
+            <select className={`${inputClass} w-24`} aria-label="Routine priority" value={f.priority} onChange={(e) => setF({ ...f, priority: e.target.value })}>
+              <option value="MUST">Must</option><option value="SHOULD">Should</option><option value="NICE">Nice</option>
+            </select>
+            <input className={`${inputClass} tabular w-20`} type="number" min="5" step="5" aria-label="Routine minutes" value={f.estimateMin} onChange={(e) => setF({ ...f, estimateMin: e.target.value })} />
+            <label className="flex items-center gap-1.5 text-xs text-muted"><input type="checkbox" className="accent-accent" checked={f.shared} onChange={(e) => setF({ ...f, shared: e.target.checked })} />Both of us</label>
+            <Button type="submit" size="sm"><Plus className="h-3.5 w-3.5" />Add</Button>
+          </form>
+        </>
+      )}
+    </Disclosure>
+  );
+}
+
+/** Turns the CRM's due callbacks into Focus tasks in one click. */
+export function CrmPlan({ leads, tasks, send, memberId, categories }: { leads: LeadRecord[]; tasks: WorkTaskDto[]; send: Send; memberId: string; categories: Category[] }) {
+  const [open, setOpen] = useState(false);
+  const due = leads.filter((l) => isCallbackDue(l) && l.stage !== "CLOSED_WON");
+  if (due.length === 0) return null;
+  const cold = categories.find((c) => c.isActive && /cold|call/i.test(c.name))?.id ?? "";
+  const titles = new Set(tasks.map((t) => t.title.trim().toLowerCase()));
+  const blockTitle = `Work through ${due.length} due callback${due.length === 1 ? "" : "s"}`;
+  const linked = new Set(tasks.filter((t) => t.companyId).map((t) => t.companyId));
+  const block = (startNow: boolean) =>
+    send({ op: "add", memberId, startNow, title: blockTitle, categoryId: cold, priority: "MUST", estimateMin: Math.min(180, Math.max(10, due.length * 4)) });
+  return (
+    <div className="space-y-2 rounded-lg border border-line bg-surface px-5 py-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="text-sm"><span className="tabular font-medium">{due.length}</span> callbacks due in the CRM</span>
+        <span className="flex flex-wrap gap-2">
+          <Button size="sm" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? "Hide list" : "Pick leads"}</Button>
+          <Button size="sm" disabled={titles.has(blockTitle.toLowerCase())} onClick={() => block(false)}>Add call block</Button>
+          <Button size="sm" variant="primary" disabled={titles.has(blockTitle.toLowerCase())} onClick={() => block(true)}>Start call block</Button>
+        </span>
+      </div>
+      {open && (
+        <ul className="divide-y divide-line">
+          {due.slice(0, 8).map((l) => {
+            const added = linked.has(l.id) || titles.has(`call ${l.companyName}`.toLowerCase());
+            return (
+              <li key={l.id} className="flex items-center justify-between gap-3 py-1.5 text-sm">
+                <span className="min-w-0 truncate">{l.companyName} <span className="text-xs text-faint">{l.sheetTab}</span></span>
+                <Button size="sm" variant="ghost" disabled={added}
+                  onClick={() => send({ op: "add", memberId, title: `Call ${l.companyName}`, categoryId: cold, priority: "SHOULD", estimateMin: 5, companyId: l.id })}>
+                  {added ? "Added" : "Add task"}
+                </Button>
+              </li>
+            );
+          })}
+          {due.length > 8 && <li className="py-1.5 text-xs text-muted">and {due.length - 8} more in Leads, Due</li>}
+        </ul>
+      )}
+    </div>
   );
 }

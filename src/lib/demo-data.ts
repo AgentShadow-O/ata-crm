@@ -31,6 +31,10 @@ export interface LeadRecord {
 
 export interface ClientOnboardingRecord {
   id: string;
+  /** The lead (company) this client came from; the same id the Leads and Pipeline tabs use. */
+  companyId: string;
+  /** Sheet tab the client came from. */
+  city: string;
   companyName: string;
   ownerName: string;
   areaCity: string;

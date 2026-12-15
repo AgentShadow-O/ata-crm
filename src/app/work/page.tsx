@@ -1,12 +1,12 @@
 "use client";
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { BarChart3, Check, ChevronDown, ChevronLeft, ChevronUp, Pause, Play } from "lucide-react";
 import { useCrm } from "@/components/CrmProvider";
 import { Insights } from "@/components/work/Insights";
-import { TaskEditor, Categories, WrapUp } from "@/components/work/Extras";
+import { TaskEditor, Categories, WrapUp, Routine, CrmPlan } from "@/components/work/Extras";
 import { Task, unlogged, useWork } from "@/components/useWork";
 import { Button, EmptyState, PageHeader, Panel, Progress, Segmented, Status, inputClass } from "@/components/ui";
-import { SLIP_REASONS, DAY_CAPACITY_MIN } from "@/lib/work-types";
+import { SLIP_REASONS } from "@/lib/work-types";
 import { addDays, dayStartMs, estimateVerdict, fmtClock, fmtDuration, taskActualSec, trackedSec, secUntilDue } from "@/lib/work-utils";
 
 const RANK = { MUST: 0, SHOULD: 1, NICE: 2 };
@@ -20,6 +20,27 @@ const STATUS_VIEW = {
   DROPPED: { tone: "danger", label: "Dropped" },
 } as const;
 
+/** "Call Acme 30m !must #cold": estimate, priority and category typed inline. */
+function parseQuick(text: string, categories: { id: string; name: string; isActive: boolean }[]) {
+  let estimateMin: number | undefined;
+  let priority: string | undefined;
+  let categoryId: string | undefined;
+  let title = text
+    .replace(/(?:^|\s)!(must|should|nice)\b/i, (_, p: string) => { priority = p.toUpperCase(); return " "; })
+    .replace(/(?:^|\s)#([\w-]+)/, (m, c: string) => {
+      const cat = categories.find((x) => x.isActive && x.name.toLowerCase().startsWith(c.toLowerCase()));
+      if (!cat) return m;
+      categoryId = cat.id;
+      return " ";
+    })
+    .replace(/(?:^|\s)(\d+(?:\.\d+)?)\s?(h|hr|hrs|m|min|mins)\b/i, (_, n: string, u: string) => {
+      estimateMin = /^h/i.test(u) ? Math.round(parseFloat(n) * 60) : Math.round(parseFloat(n));
+      return " ";
+    });
+  title = title.replace(/\s+/g, " ").trim();
+  return { title, estimateMin, priority, categoryId };
+}
+
 /** Category colour comes from the database; no category falls back to a neutral token. */
 function Dot({ color }: { color?: string }) {
   return <span aria-hidden className="mr-1.5 inline-block h-1.5 w-1.5 rounded-full bg-line-strong align-middle" style={{ backgroundColor: color }} />;
@@ -30,15 +51,51 @@ export default function WorkPage() {
   const [me, setMe] = useState("");
   const [tab, setTab] = useState("");
   const [f, setF] = useState({ title: "", categoryId: "", estimateMin: "30", priority: "SHOULD", companyId: "" });
-  const { leads } = useCrm();
+  const { leads, settings } = useCrm();
+  const [autoRoutine, setAutoRoutineState] = useState(false);
+  const titleRef = useRef<HTMLInputElement>(null);
+  const autoDone = useRef("");
+  const capacityMin = settings.dayCapacityHours * 60;
   const [view, setView] = useState("board");
   const [day, setDay] = useState("");
   const [editing, setEditing] = useState("");
   const [more, setMore] = useState("");
   const [anyway, setAnyway] = useState(false);
   const [log, setLog] = useState({ text: "", finished: false, next: "CONTINUE", newTitle: "" });
-  useEffect(() => { try { const m = localStorage.getItem("ata.work.me") ?? ""; setMe(m); setTab(m); } catch {} }, []);
+  useEffect(() => { try { const m = localStorage.getItem("ata.work.me") ?? ""; setMe(m); setTab(m); setAutoRoutineState(localStorage.getItem("ata.work.auto") === "1"); } catch {} }, []);
+  const setAutoRoutine = (v: boolean) => { setAutoRoutineState(v); try { localStorage.setItem("ata.work.auto", v ? "1" : "0"); } catch {} };
+  // "n" jumps to the new-task box (unless you are already typing).
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement | null;
+      if (e.metaKey || e.ctrlKey || e.altKey || (t && /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
+      if (e.key === "n" || e.key === "N") { e.preventDefault(); titleRef.current?.focus(); }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
   const choose = (id: string) => { setMe(id); setTab(id); try { localStorage.setItem("ata.work.me", id); } catch {} };
+
+  // Add the routine automatically on an empty day, once per person per day.
+  useEffect(() => {
+    if (!data || !autoRoutine || !me || !data.routinesReady || data.templates.length === 0) return;
+    const key = `${me}:${data.today}`;
+    if (autoDone.current === key) return;
+    autoDone.current = key;
+    if (!data.tasks.some((t) => t.memberId === me && t.dayKey === data.today)) void send({ op: "applyRoutine", memberId: me });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [data, autoRoutine, me]);
+
+  // The running timer shows in the browser tab so you can see it from any other tab.
+  useEffect(() => {
+    if (!data || !now) return;
+    const seg = data.segments.find((x) => x.memberId === me && !x.endedAt);
+    const task = data.tasks.find((x) => x.id === seg?.taskId);
+    if (!seg) { document.title = "Focus · ATA Consulting CRM"; return; }
+    const sec = task ? taskActualSec(data.segments, task.id, now) : (now - Date.parse(seg.startedAt)) / 1000;
+    document.title = `${fmtClock(sec)} ${task?.title ?? "Timer running"}`;
+    return () => { document.title = "ATA Consulting CRM"; };
+  }, [data, now, me]);
 
   if (!data || !now) return <p className="text-sm text-muted">{error || "Loading…"}</p>;
   if (!data.members.some((m) => m.id === me))
@@ -69,7 +126,10 @@ export default function WorkPage() {
   const time = (d: string) => new Date(d).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
 
   const add = async (startNow: boolean) => {
-    if (f.title.trim() && (await send({ op: "add", memberId: tab, startNow, ...f }))) setF({ ...f, title: "" });
+    const q = parseQuick(f.title, categories);
+    if (!q.title) return;
+    const body = { ...f, title: q.title, ...(q.estimateMin ? { estimateMin: String(q.estimateMin) } : {}), ...(q.priority ? { priority: q.priority } : {}), ...(q.categoryId ? { categoryId: q.categoryId } : {}) };
+    if (await send({ op: "add", memberId: tab, startNow, ...body })) setF({ ...f, title: "" });
   };
   const submitLog = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -96,17 +156,17 @@ export default function WorkPage() {
     const expanded = more === t.id;
     const status = STATUS_VIEW[t.status];
     return (
-      <li key={t.id} className={`px-5 py-2 ${running ? "bg-accent-soft" : "hover:bg-subtle/60"}`}>
+      <li key={t.id} className={`px-4 py-2.5 sm:px-5 sm:py-2 ${running ? "bg-accent-soft" : "hover:bg-subtle/60"}`}>
         <div className="flex min-h-[40px] flex-wrap items-center gap-3">
-          <div className="w-7 shrink-0">
+          <div className="w-7 shrink-0 max-sm:w-9">
             {mine && open(t) && (
-              <Button size="sm" className="w-7 !px-0" aria-label={running ? "Pause" : "Start"}
+              <Button size="sm" className="w-7 !px-0 max-sm:w-9" aria-label={running ? "Pause" : "Start"}
                 onClick={() => (running ? pause(t.id) : send({ op: "start", memberId: tab, taskId: t.id }))}>
                 {running ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
               </Button>
             )}
           </div>
-          <div className="min-w-[160px] flex-1">
+          <div className="min-w-0 flex-1 sm:min-w-[160px] max-sm:basis-[calc(100%-3rem)]">
             <div className={`break-words text-sm font-medium ${t.status === "DONE" ? "text-muted line-through" : ""}`}>{t.title}</div>
             <div className="truncate text-xs text-muted" title={t.notes ?? undefined}>
               <Dot color={cat(t.categoryId)?.color} />
@@ -116,10 +176,10 @@ export default function WorkPage() {
               {t.notes ? ` · ${t.notes}` : ""}
             </div>
           </div>
-          <span className={`tabular w-28 shrink-0 text-right text-xs ${estimateVerdict(t.estimateMin, sec) === "OVER" ? "text-danger" : "text-muted"}`}>
+          <span className={`tabular w-28 shrink-0 text-right text-xs max-sm:ml-12 max-sm:w-auto max-sm:flex-1 max-sm:text-left ${estimateVerdict(t.estimateMin, sec) === "OVER" ? "text-danger" : "text-muted"}`}>
             {fmtDuration(sec)}{t.estimateMin ? ` / ${fmtDuration(t.estimateMin * 60)}` : ""}
           </span>
-          <div className="flex w-[72px] shrink-0 justify-end">
+          <div className="flex w-[72px] shrink-0 justify-end max-sm:w-auto">
             {mine && open(t) && (
               <Button size="sm" aria-label="Mark done" onClick={() => send({ op: "update", taskId: t.id, status: "DONE" })}>
                 <Check className="h-3.5 w-3.5" />Done
@@ -127,7 +187,7 @@ export default function WorkPage() {
             )}
             {mine && t.status === "DONE" && <Button size="sm" variant="ghost" onClick={() => send({ op: "update", taskId: t.id, status: "TODO" })}>Undo</Button>}
           </div>
-          <div className="flex w-[68px] shrink-0 justify-end">
+          <div className="flex w-[68px] shrink-0 justify-end max-sm:w-auto">
             {(mine || t.notes) && (
               <Button size="sm" variant="ghost" aria-expanded={expanded} onClick={() => { setMore(expanded ? "" : t.id); setEditing(""); }}>
                 More{expanded ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
@@ -166,8 +226,9 @@ export default function WorkPage() {
         title="Daily Focus"
         meta={view === "insights" ? undefined : (
           <span className="tabular">
-            <span className={planned > DAY_CAPACITY_MIN ? "text-danger" : ""}>Planned {fmtDuration(planned * 60)} of 8h</span>
+            <span className={planned > capacityMin ? "text-danger" : ""}>Planned {fmtDuration(planned * 60)} of {settings.dayCapacityHours}h</span>
             {" · "}Tracked {fmtDuration(tracked)}{" · "}Done {todays.filter((t) => t.status === "DONE").length}/{todays.length}
+            {" · "}<span title="Cold calls logged by the team today">Calls {data.callsToday}/{settings.dailyCallTarget}</span>
           </span>
         )}
         actions={
@@ -210,7 +271,22 @@ export default function WorkPage() {
                 </div>
                 {runTask?.estimateMin ? <Progress pct={(100 * runSec) / (runTask.estimateMin * 60)} tone={runOver ? "danger" : "accent"} /> : null}
                 {run.dayKey < today && <p className="text-sm text-danger">A timer has been running since {new Date(run.startedAt).toLocaleString("en-GB")}. Was that real? Pause it if not.</p>}
-                {mine && <Button onClick={() => pause(run.taskId)}><Pause className="h-4 w-4" />Pause timer</Button>}
+                {mine && (
+                  <div className="flex flex-wrap gap-2">
+                    <Button onClick={() => pause(run.taskId)}><Pause className="h-4 w-4" />Pause timer</Button>
+                    {runTask && (
+                      <>
+                        <Button onClick={() => send({ op: "update", taskId: runTask.id, status: "DONE" })}><Check className="h-4 w-4" />Done</Button>
+                        {[...todays, ...stale].some((t) => open(t) && t.id !== runTask.id) && (
+                          <Button variant="primary" onClick={async () => {
+                            const next = [...todays, ...stale].find((t) => open(t) && t.id !== runTask.id);
+                            if (await send({ op: "update", taskId: runTask.id, status: "DONE" }) && next) await send({ op: "start", memberId: tab, taskId: next.id });
+                          }}><Check className="h-4 w-4" />Done, start next</Button>
+                        )}
+                      </>
+                    )}
+                  </div>
+                )}
               </div>
             ) : (
               <EmptyState title="No timer running" body={mine ? "Start a task below, or add one and start it." : undefined} />
@@ -218,7 +294,7 @@ export default function WorkPage() {
           </Panel>
 
           {mine && (
-            <form onSubmit={submitLog} className="min-w-0">
+            <form onSubmit={submitLog} className={`min-w-0 ${!run && !due ? "max-lg:hidden" : ""}`}>
               <Panel className={`h-full ${due ? "!border-warn-bar" : ""}`}
                 title={due ? "What did you do?" : <>Next check-in in <span className="tabular">{fmtClock(secUntilDue(loose))}</span></>}
                 actions={due ? <Status tone="warn">Log due</Status> : undefined}>
@@ -241,23 +317,25 @@ export default function WorkPage() {
         </div>
 
         {mine && (
-          <div className="flex flex-wrap items-center gap-2 rounded-lg border border-line bg-surface p-3">
-            <input className={`${inputClass} flex-1 basis-56`} placeholder="New task (Enter to add)" aria-label="Task title" value={f.title}
+          <div className="grid grid-cols-6 gap-2 rounded-lg border border-line bg-surface p-3 sm:flex sm:flex-wrap sm:items-center">
+            <input ref={titleRef} className={`${inputClass} flex-1 basis-56 max-sm:col-span-6`} placeholder="New task, e.g. Call Acme 30m !must #cold" title="Type 30m or 1h for the estimate, !must / !nice for priority, #cold to pick a category. Press N anywhere to jump here." aria-label="Task title" value={f.title}
               onChange={(e) => setF({ ...f, title: e.target.value })} onKeyDown={(e) => e.key === "Enter" && add(false)} />
-            <select className={`${inputClass} w-36`} aria-label="Category" value={f.categoryId} onChange={(e) => setF({ ...f, categoryId: e.target.value })}>
+            <select className={`${inputClass} w-36 max-sm:col-span-3 max-sm:w-full`} aria-label="Category" value={f.categoryId} onChange={(e) => setF({ ...f, categoryId: e.target.value })}>
               <option value="">Category</option>{categories.filter((c) => c.isActive).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
             </select>
-            <select className={`${inputClass} w-24`} aria-label="Priority" value={f.priority} onChange={(e) => setF({ ...f, priority: e.target.value })}>
+            <select className={`${inputClass} w-24 max-sm:col-span-3 max-sm:w-full`} aria-label="Priority" value={f.priority} onChange={(e) => setF({ ...f, priority: e.target.value })}>
               <option value="MUST">Must</option><option value="SHOULD">Should</option><option value="NICE">Nice</option>
             </select>
-            <input className={`${inputClass} tabular w-20`} type="number" min="5" step="5" aria-label="Estimated minutes" title="Estimated minutes" value={f.estimateMin} onChange={(e) => setF({ ...f, estimateMin: e.target.value })} />
-            <select className={`${inputClass} w-44`} aria-label="Link to lead or client" value={f.companyId} onChange={(e) => setF({ ...f, companyId: e.target.value })}>
+            <input className={`${inputClass} tabular w-20 max-sm:col-span-2 max-sm:w-full`} type="number" min="5" step="5" aria-label="Estimated minutes" title="Estimated minutes" value={f.estimateMin} onChange={(e) => setF({ ...f, estimateMin: e.target.value })} />
+            <select className={`${inputClass} w-44 max-sm:col-span-4 max-sm:w-full`} aria-label="Link to lead or client" value={f.companyId} onChange={(e) => setF({ ...f, companyId: e.target.value })}>
               <option value="">Link to lead/client</option>{leads.map((l) => <option key={l.id} value={l.id}>{l.companyName}</option>)}
             </select>
-            <Button onClick={() => add(false)}>Add</Button>
-            <Button variant="primary" onClick={() => add(true)}><Play className="h-4 w-4" />Start now</Button>
+            <Button className="max-sm:col-span-2" onClick={() => add(false)}>Add</Button>
+            <Button variant="primary" className="max-sm:col-span-4" onClick={() => add(true)}><Play className="h-4 w-4" />Start now</Button>
           </div>
         )}
+
+        {mine && shown === today && <CrmPlan leads={leads} tasks={data.tasks.filter((t) => t.memberId === tab && t.dayKey === today)} send={send} memberId={tab} categories={categories} />}
 
         {mine && stale.length > 0 && (
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line bg-surface px-5 py-2">
@@ -274,6 +352,7 @@ export default function WorkPage() {
                 : <ul className="divide-y divide-line">{todays.map(renderTask)}</ul>}
             </Panel>
             {mine && <WrapUp key={tab} data={data} now={now} memberId={tab} send={send} />}
+            {mine && <Routine data={data} memberId={tab} send={send} auto={autoRoutine} setAuto={setAutoRoutine} />}
             {mine && <Categories categories={categories} send={send} />}
           </div>
 

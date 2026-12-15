@@ -61,10 +61,10 @@ export function BookingForm({
   onCancel: () => void;
   onBusy: (busy: boolean) => void;
 }) {
-  const { googleAuth } = useCrm();
+  const { googleAuth, settings } = useCrm();
   const [date, setDate] = useState(() => dateInputValue(1));
-  const [time, setTime] = useState("10:00");
-  const [duration, setDuration] = useState(30);
+  const [time, setTime] = useState(settings.bookingTime);
+  const [duration, setDuration] = useState(settings.bookingDurationMin);
   const [email, setEmail] = useState("");
   const [created, setCreated] = useState<Booking | null>(() => unsaved.get(lead.id) ?? null);
   const [busy, setBusy] = useState(false);
@@ -208,6 +208,12 @@ export function BookingForm({
         {noCalendar && (
           <Button variant="primary" onClick={skipCalendar} disabled={busy}>
             Mark booked without an event
+          </Button>
+        )}
+        {/* A calendar problem must never stop the booking being recorded in the CRM. */}
+        {!noCalendar && error && !created && (
+          <Button onClick={skipCalendar} disabled={busy}>
+            Mark booked anyway (no event)
           </Button>
         )}
         <Button variant="ghost" onClick={onCancel} disabled={busy}>

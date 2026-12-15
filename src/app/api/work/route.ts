@@ -14,9 +14,13 @@ const defined = <T extends Record<string, unknown>>(o: T) =>
 const OPEN = ["TODO", "DOING", "BLOCKED"];
 
 // Team members and categories are seeded by the SQL migration.
-export async function GET() {
+export async function GET(req: NextRequest) {
   try {
     const sb = db();
+    // The Settings page only needs the team list.
+    if (req.nextUrl.searchParams.get("members")) {
+      return NextResponse.json({ members: must(await sb.from("TeamMember").select("*").order("name", { ascending: true })) });
+    }
     const today = dayKeyOf(Date.now());
     const from = addDays(today, -29);
 
@@ -33,10 +37,18 @@ export async function GET() {
     const segFilter = [`dayKey.gte.${from}`, "endedAt.is.null", ...(openIds.length ? [`taskId.in.(${openIds.join(",")})`] : [])].join(",");
     const segments = must(await sb.from("TimeSegment").select("*").or(segFilter));
 
+    // Optional extras: a missing table (migration not run yet) just means "none".
+    const tpl = await sb.from("WorkTemplate").select("*").order("sortOrder", { ascending: true }).order("createdAt", { ascending: true });
+    const callsRes = await sb.from("Activity").select("*", { count: "exact", head: true })
+      .eq("type", "COLD_CALL").gte("occurredAt", new Date(dayStartMs(today)).toISOString());
+
     return NextResponse.json({
       serverNow: new Date(), today,
       members: must(members), categories: must(categories), tasks: taskRows,
       segments, checkIns: must(checkIns), reviews: must(reviews),
+      templates: tpl.error ? [] : tpl.data,
+      routinesReady: !tpl.error,
+      callsToday: callsRes.error ? 0 : (callsRes.count ?? 0),
     });
   } catch (e) { return fail(e); }
 }
@@ -122,6 +134,40 @@ export async function POST(req: NextRequest) {
       if (b.next === "STOP") await stop(b.memberId, now);
       else if (b.next?.startsWith("SWITCH:")) await start(b.memberId, b.next.slice(7), now);
       else if (b.next === "NEW") await start(b.memberId, (await create(b.memberId, { title: b.newTitle, categoryId: task?.categoryId ?? undefined }, now)).id, now);
+    } else if (b.op === "addTemplate") {
+      const title = String(b.title ?? "").trim().slice(0, 200);
+      if (!title) throw new Error("Title required");
+      check(await sb.from("WorkTemplate").insert({
+        title, memberId: b.memberId || null, categoryId: b.categoryId || null,
+        priority: ["MUST", "SHOULD", "NICE"].includes(b.priority) ? b.priority : "SHOULD",
+        estimateMin: Number(b.estimateMin) > 0 ? Math.round(Number(b.estimateMin)) : null,
+      }));
+    } else if (b.op === "deleteTemplate") {
+      check(await sb.from("WorkTemplate").delete().eq("id", b.id));
+    } else if (b.op === "applyRoutine") {
+      // Adds today's routine tasks for this person, skipping any already on today's list.
+      const dayKey = dayKeyOf(now);
+      const templates = must(await sb.from("WorkTemplate").select("*").eq("isActive", true)
+        .or(`memberId.eq.${b.memberId},memberId.is.null`).order("sortOrder", { ascending: true }).order("createdAt", { ascending: true })) as
+        { title: string; categoryId: string | null; priority: string; estimateMin: number | null }[];
+      const have = new Set((must(await sb.from("WorkTask").select("title").eq("memberId", b.memberId).eq("dayKey", dayKey)) as { title: string }[])
+        .map((t) => t.title.trim().toLowerCase()));
+      const fresh = templates.filter((t) => !have.has(t.title.trim().toLowerCase()));
+      if (fresh.length) {
+        check(await sb.from("WorkTask").insert(fresh.map((t, i) => ({
+          memberId: b.memberId, dayKey, title: t.title, categoryId: t.categoryId, priority: t.priority,
+          estimateMin: t.estimateMin, sortOrder: i,
+        }))));
+      }
+    } else if (b.op === "addMember") {
+      const name = String(b.name ?? "").trim().slice(0, 40);
+      if (!name) throw new Error("Name required");
+      const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || `member-${Date.now()}`;
+      check(await sb.from("TeamMember").insert(defined({ name, slug, color: /^#[0-9a-f]{6}$/i.test(b.color ?? "") ? b.color : undefined })));
+    } else if (b.op === "editMember") {
+      const name = b.name === undefined ? undefined : String(b.name).trim().slice(0, 40);
+      if (name === "") throw new Error("Name required");
+      check(await sb.from("TeamMember").update(defined({ name, color: /^#[0-9a-f]{6}$/i.test(b.color ?? "") ? b.color : undefined })).eq("id", b.id));
     } else if (b.op === "category") {
       const name = String(b.name ?? "").trim();
       if (!name) throw new Error("Name required");

@@ -31,6 +31,7 @@ export interface CheckInDto {
   id: string; memberId: string; taskId: string | null; categoryId: string | null; dayKey: string;
   windowStart: string; windowEnd: string; trackedSec: number; text: string; finished: boolean; nextAction: string | null;
 }
+export interface TemplateDto { id: string; memberId: string | null; title: string; categoryId: string | null; priority: Priority; estimateMin: number | null; isActive: boolean }
 export interface ReviewDto { id: string; memberId: string; dayKey: string; reflection: string | null; closedAt: string }
 
 /** What GET /api/work/state returns. */
@@ -43,4 +44,7 @@ export interface WorkState {
   segments: SegmentDto[];       // today's segments for both + any running segment
   checkIns: CheckInDto[];       // today's check-ins for both
   reviews: ReviewDto[];         // today's closed-day marks
+  templates: TemplateDto[];     // daily routine tasks
+  routinesReady: boolean;       // false until the routines migration has been run
+  callsToday: number;           // cold calls logged today, whole team
 }

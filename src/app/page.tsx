@@ -12,12 +12,13 @@ import {
   buttonClass,
   money,
 } from "@/components/ui";
+import { Performance } from "@/components/Performance";
 import type { LeadRecord } from "@/lib/demo-data";
 import { isCallbackDue } from "@/lib/leads";
 
 const CALLBACK_LIMIT = 8;
 const SERVICE_COLORS = ["bg-accent", "bg-warn-bar", "bg-ok", "bg-line-strong"];
-const textLink = "text-xs font-medium text-accent hover:underline";
+const textLink = "text-xs font-medium text-accent hover:underline max-md:-my-2.5 max-md:inline-block max-md:py-2.5";
 
 interface ApiCalendarEvent {
   id: string;
@@ -190,7 +191,7 @@ export default function TodayPage() {
   }
 
   return (
-    <div className="space-y-6">
+    <div className="flex flex-col gap-6">
       <PageHeader
         title="Today"
         meta={today ?? " "}
@@ -214,6 +215,11 @@ export default function TodayPage() {
           { label: "Day-60 upsell ready", value: upsellReadyCount, href: "/onboarding" },
         ]}
       />
+
+      {/* On a phone the things to act on come first and the analytics follow. */}
+      <div className="max-lg:order-last">
+        <Performance />
+      </div>
 
       <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-3">
         <div className="min-w-0 space-y-6 lg:col-span-2">

@@ -1,13 +1,16 @@
 import { NextResponse } from "next/server";
 import { db, must, toClientDto, CLIENT_SELECT, type ClientWithRelations, type CompanyRow, type ContactRow, type DealRow, type ServiceRow } from "@/lib/supabase";
 import { DEFAULT_SERVICES, LeadRecord } from "@/lib/demo-data";
+import { DEFAULT_SETTINGS } from "@/lib/settings";
+import { loadSettings } from "@/lib/settings-server";
 
 export const dynamic = "force-dynamic";
 
 export async function GET() {
   try {
     const sb = db();
-    const [servicesRes, companiesRes, wonRes] = await Promise.all([
+    const [settings, servicesRes, companiesRes, wonRes] = await Promise.all([
+      loadSettings(),
       sb.from("Service").select("*").order("createdAt", { ascending: true }),
       sb
         .from("Company")
@@ -67,8 +70,8 @@ export async function GET() {
         competitorName: c.competitorName || "",
         keyword: c.keyword || "",
         servicePitch: deal?.title || "Local SEO, AEO & GEO",
-        customMrr: deal?.customMrr ?? 1200,
-        customSetupFee: deal?.customSetupFee ?? 500,
+        customMrr: deal?.customMrr ?? settings.defaultMrr,
+        customSetupFee: deal?.customSetupFee ?? settings.defaultSetupFee,
         stage,
         statusLabel,
         nextCallDate: deal?.nextActionDate
@@ -82,12 +85,13 @@ export async function GET() {
 
     const clients = dbClients.map(toClientDto);
 
-    return NextResponse.json({ services, leads, clients, persisted: true });
+    return NextResponse.json({ services, leads, clients, settings, persisted: true });
   } catch {
     return NextResponse.json({
       services: DEFAULT_SERVICES,
       leads: [],
       clients: [],
+      settings: DEFAULT_SETTINGS,
       persisted: false,
     });
   }

@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
-import { ExternalLink, Phone, X } from "lucide-react";
+import { Copy, ExternalLink, MessageCircle, Phone, X } from "lucide-react";
 import { LeadRecord } from "@/lib/demo-data";
 import {
   CALL_OUTCOMES,
@@ -10,6 +10,7 @@ import {
   known,
   leadStatus,
   showsMoney,
+  whatsappUrl,
 } from "@/lib/leads";
 import { useCrm } from "@/components/CrmProvider";
 import { Button, buttonClass, inputClass, Status } from "@/components/ui";
@@ -22,8 +23,11 @@ interface LeadDrawerProps {
   onNotify: (msg: string) => void;
   /** Called once a call outcome has been saved. */
   onOutcomeLogged?: (leadId: string) => void;
-  /** Present while working through a call queue. */
-  queue?: { position: number; total: number; onSkip: () => void };
+  /**
+   * Present when the lead was opened from a list or a call queue: shows "N of M"
+   * with Previous and Skip (go to the next lead without logging anything).
+   */
+  queue?: { position: number; total: number; onSkip: () => void; onPrev?: () => void; label?: string };
   /** Open with the booking form showing. */
   startBooking?: boolean;
 }
@@ -36,11 +40,6 @@ interface ActivityRow {
   occurredAt: string;
 }
 
-const SERVICE_OPTIONS = [
-  { value: "Local SEO, AEO & GEO", label: "Local SEO, AEO & GEO" },
-  { value: "AI Receptionist Upsell", label: "AI Automation: AI Receptionist" },
-  { value: "SEO + AI Bundle", label: "SEO + AI Receptionist" },
-];
 
 const PHONE_TYPE: Record<LeadRecord["phoneType"], string> = {
   MOBILE_WHATSAPP: "Mobile",
@@ -85,17 +84,24 @@ export function OutcomeButtons({
   onPick,
   onBook,
   busy,
+  openCallbackSignal = 0,
 }: {
   onPick: (outcome: CallOutcome, callbackDate?: string) => void;
   onBook: () => void;
   busy: boolean;
+  /** Bump this number to open the callback date picker (keyboard shortcut). */
+  openCallbackSignal?: number;
 }) {
   const [picking, setPicking] = useState(false);
   const [date, setDate] = useState(() => dateInputValue(1));
 
+  useEffect(() => {
+    if (openCallbackSignal) setPicking(true);
+  }, [openCallbackSignal]);
+
   return (
     <div className="space-y-2">
-      <div role="group" aria-label="Call outcome" className="flex flex-wrap gap-1.5">
+      <div role="group" aria-label="Call outcome" className="flex flex-wrap gap-1.5 max-sm:grid max-sm:grid-cols-2 max-sm:gap-2 max-sm:[&>:last-child:nth-child(odd)]:col-span-2">
         {CALL_OUTCOMES.map((o) => (
           <Button
             key={o.value}
@@ -129,11 +135,29 @@ export function OutcomeButtons({
             value={date}
             onChange={(e) => setDate(e.target.value)}
             aria-label="Callback date"
-            className={`${inputClass} w-40`}
+            className={`${inputClass} w-40 max-sm:flex-1`}
           />
           <Button type="submit" size="sm" variant="primary" disabled={busy}>
             Save callback
           </Button>
+          <div className="flex w-full flex-wrap gap-1.5">
+            {[
+              ["Tomorrow", 1],
+              ["In 3 days", 3],
+              ["Next week", 7],
+              ["In 2 weeks", 14],
+            ].map(([label, days]) => (
+              <button
+                key={label}
+                type="button"
+                disabled={busy}
+                onClick={() => onPick("CALLBACK", dateInputValue(days as number))}
+                className="rounded-md border border-line px-2 py-1 text-xs text-muted hover:border-line-strong hover:text-ink max-sm:px-3 max-sm:py-2.5"
+              >
+                {label}
+              </button>
+            ))}
+          </div>
         </form>
       )}
     </div>
@@ -158,8 +182,10 @@ function DrawerBody({
   queue,
   startBooking,
 }: LeadDrawerProps & { lead: LeadRecord }) {
-  const { updateLead, logCallOutcome } = useCrm();
+  const { updateLead, logCallOutcome, services } = useCrm();
   const [noteInput, setNoteInput] = useState("");
+  const [callbackSignal, setCallbackSignal] = useState(0);
+  const [copied, setCopied] = useState(false);
   const [saving, setSaving] = useState(false);
   const [booking, setBooking] = useState(Boolean(startBooking));
   const [bookingBusy, setBookingBusy] = useState(false);
@@ -172,6 +198,8 @@ function DrawerBody({
   const closeRef = useRef<HTMLButtonElement>(null);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
+  const queueRef = useRef(queue);
+  queueRef.current = queue;
 
   // A reverted save or a background refresh must show in the field too.
   useEffect(() => {
@@ -192,6 +220,30 @@ function DrawerBody({
       document.removeEventListener("keydown", onKey);
       document.body.style.overflow = prevOverflow;
     };
+  }, []);
+
+  // Keyboard: 1 No answer, 2 Gatekeeper, 3 Callback, 4 Book, 5 Not interested, S skip, [ previous.
+  // Ignored while typing and while a save is running.
+  const shortcutRef = useRef<(key: string) => void>(() => {});
+  shortcutRef.current = (key) => {
+    if (saving || bookingBusy || lead.stage === "CLOSED_WON") return;
+    if (key === "1") void logOutcome("NO_ANSWER");
+    else if (key === "2") void logOutcome("GATEKEEPER");
+    else if (key === "3") setCallbackSignal((n) => n + 1);
+    else if (key === "4") setBooking(true);
+    else if (key === "5") void logOutcome("LOST");
+  };
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const t = e.target as HTMLElement | null;
+      if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable)) return;
+      if (["1", "2", "3", "4", "5"].includes(e.key)) shortcutRef.current(e.key);
+      else if (e.key === "s" || e.key === "S") queueRef.current?.onSkip();
+      else if (e.key === "[") queueRef.current?.onPrev?.();
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
   }, []);
 
   useEffect(() => {
@@ -254,7 +306,8 @@ function DrawerBody({
 
   const phone = known(lead.phone);
   const website = normalizeUrl(lead.website);
-  const serviceKnown = SERVICE_OPTIONS.some((o) => o.value === lead.servicePitch);
+  const serviceOptions = services.filter((sv) => sv.isActive).map((sv) => ({ value: sv.name, label: sv.name }));
+  const serviceKnown = serviceOptions.some((o) => o.value === lead.servicePitch);
   const status = leadStatus(lead);
   const subtitle = [
     known(lead.ownerName),
@@ -278,8 +331,8 @@ function DrawerBody({
       aria-modal="true"
       aria-label={`Lead details: ${lead.companyName}`}
     >
-      <div className="flex h-full w-full max-w-lg flex-col border-l border-line bg-surface shadow-pop">
-        <header className="border-b border-line px-5 py-4">
+      <div className="flex h-[100dvh] w-full max-w-lg flex-col border-l border-line bg-surface shadow-pop sm:h-full">
+        <header className="border-b border-line px-4 pb-4 pt-[max(1rem,env(safe-area-inset-top))] sm:px-5">
           <div className="flex items-start justify-between gap-4">
             <div className="min-w-0">
               <h2 className="break-words text-base font-semibold">{lead.companyName}</h2>
@@ -293,7 +346,7 @@ function DrawerBody({
               type="button"
               onClick={onClose}
               aria-label="Close lead drawer"
-              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-muted hover:bg-subtle hover:text-ink"
+              className="-mr-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-muted hover:bg-subtle hover:text-ink max-sm:h-10 max-sm:w-10"
             >
               <X className="h-4 w-4" />
             </button>
@@ -301,24 +354,31 @@ function DrawerBody({
           {queue && (
             <div className="mt-3 flex items-center justify-between border-t border-line pt-3 text-xs text-muted">
               <span className="tabular">
-                Call queue: {queue.position} of {queue.total}
+                {queue.label ?? "Call queue"}: {queue.position} of {queue.total}
               </span>
-              <Button size="sm" variant="ghost" onClick={queue.onSkip} disabled={saving || bookingBusy}>
-                Skip
-              </Button>
+              <span className="flex gap-1">
+                {queue.onPrev && (
+                  <Button size="sm" variant="ghost" onClick={queue.onPrev} disabled={saving || bookingBusy || queue.position <= 1}>
+                    Previous
+                  </Button>
+                )}
+                <Button size="sm" variant="secondary" onClick={queue.onSkip} disabled={saving || bookingBusy}>
+                  Skip
+                </Button>
+              </span>
             </div>
           )}
         </header>
 
-        <div className="flex-1 space-y-6 overflow-y-auto p-5">
+        <div className="flex-1 space-y-6 overflow-y-auto overscroll-contain p-4 pb-[calc(1.5rem+env(safe-area-inset-bottom))] sm:p-5">
           <section className="flex flex-wrap items-center justify-between gap-3">
-            <div>
+            <div className="max-sm:w-full">
               <div className="tabular text-base font-semibold">{phone || "No phone number"}</div>
               {phone && PHONE_TYPE[lead.phoneType] && (
                 <div className="text-xs text-muted">{PHONE_TYPE[lead.phoneType]}</div>
               )}
             </div>
-            <div className="flex gap-2">
+            <div className="flex gap-2 max-sm:grid max-sm:w-full max-sm:grid-cols-3">
               {website && (
                 <a href={website} target="_blank" rel="noreferrer noopener" className={buttonClass()}>
                   <ExternalLink className="h-3.5 w-3.5" />
@@ -326,8 +386,28 @@ function DrawerBody({
                 </a>
               )}
               {phone && (
-                <a href={`tel:${phone.replace(/\s+/g, "")}`} className={buttonClass("primary")}>
-                  <Phone className="h-3.5 w-3.5" />
+                <Button
+                  aria-label="Copy phone number"
+                  onClick={() => {
+                    void navigator.clipboard?.writeText(phone).then(() => {
+                      setCopied(true);
+                      setTimeout(() => setCopied(false), 1500);
+                    });
+                  }}
+                >
+                  <Copy className="h-3.5 w-3.5" />
+                  {copied ? "Copied" : "Copy"}
+                </Button>
+              )}
+              {phone && whatsappUrl(phone) && lead.phoneType !== "LANDLINE" && (
+                <a href={whatsappUrl(phone)} target="_blank" rel="noreferrer noopener" className={buttonClass()}>
+                  <MessageCircle className="h-3.5 w-3.5" />
+                  WhatsApp
+                </a>
+              )}
+              {phone && (
+                <a href={`tel:${phone.replace(/\s+/g, "")}`} className={`${buttonClass("primary")} max-sm:order-first max-sm:col-span-3 max-sm:!h-12 max-sm:text-base`}>
+                  <Phone className="h-3.5 w-3.5 max-sm:h-4 max-sm:w-4" />
                   Call
                 </a>
               )}
@@ -367,7 +447,9 @@ function DrawerBody({
                   onPick={(outcome, date) => void logOutcome(outcome, date)}
                   onBook={() => setBooking(true)}
                   busy={saving || bookingBusy}
+                  openCallbackSignal={callbackSignal}
                 />
+                <p className="hidden text-xs text-faint md:block">Keys: 1 No answer, 2 Gatekeeper, 3 Callback, 4 Book, 5 Not interested, S skip</p>
                 {booking && (
                   <BookingForm
                     lead={lead}
@@ -392,7 +474,7 @@ function DrawerBody({
                 className={`${inputClass} mt-1 w-full`}
               >
                 {!serviceKnown && <option value={lead.servicePitch}>{lead.servicePitch}</option>}
-                {SERVICE_OPTIONS.map((o) => (
+                {serviceOptions.map((o) => (
                   <option key={o.value} value={o.value}>
                     {o.label}
                   </option>

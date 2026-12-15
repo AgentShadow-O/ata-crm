@@ -39,6 +39,15 @@ const config: Config = {
       boxShadow: {
         pop: "0 16px 48px -12px rgba(30, 27, 23, 0.22)",
       },
+      keyframes: {
+        "count-pop": {
+          "0%": { transform: "scale(1.5)", color: "#2F6F6B" },
+          "100%": { transform: "scale(1)" },
+        },
+      },
+      animation: {
+        "count-pop": "count-pop 420ms cubic-bezier(0.22, 1, 0.36, 1)",
+      },
     },
   },
   plugins: [],

@@ -17,9 +17,9 @@ import {
 } from "@/lib/demo-data";
 import { applyOutcome, CALL_OUTCOMES, CallOutcome, endsFollowUp, sameTab } from "@/lib/leads";
 import { Toast } from "@/components/ui";
+import { AppSettings, DEFAULT_SETTINGS, DEFAULT_SHEET_URL } from "@/lib/settings";
 
-export const DEFAULT_SHEET_URL =
-  "https://docs.google.com/spreadsheets/d/1GkKKKrl_nS70MdiEmxyA2uTx30_P6V-0G5T7uh2ZXlU/edit";
+export { DEFAULT_SHEET_URL };
 
 interface GoogleAuthState {
   configured: boolean;
@@ -50,10 +50,22 @@ interface CrmContextValue {
   saveSyncedLeads: (newLeads: LeadRecord[], spreadsheetId?: string) => Promise<boolean>;
   clients: ClientOnboardingRecord[];
   toggleOnboardingTask: (clientId: string, taskId: string) => Promise<void>;
+  /** Saves AI Receptionist / sprint status on a client; reverts and tells the user if it fails. */
+  updateClient: (
+    clientId: string,
+    patch: { aiReceptionistActive?: boolean; status?: ClientOnboardingRecord["status"] }
+  ) => Promise<boolean>;
+  settings: AppSettings;
+  saveSettings: (patch: Partial<AppSettings>) => Promise<boolean>;
+  /** City filter shared by Leads, Pipeline and Clients. "" means all cities. */
+  city: string;
+  setCity: (city: string) => void;
   services: ServiceItem[];
   addService: (name: string, description: string) => Promise<{ ok: boolean; error?: string }>;
   sheetUrl: string;
   setSheetUrl: (url: string) => void;
+  /** Persists the current sheet URL for both founders. */
+  commitSheetUrl: () => void;
   tabs: string[];
   setTabs: React.Dispatch<React.SetStateAction<string[]>>;
   tabsLoaded: boolean;
@@ -65,6 +77,8 @@ interface CrmContextValue {
 const CrmContext = createContext<CrmContextValue | null>(null);
 
 const SELECTED_TAB_KEY = "ata-crm:selected-tab";
+const CITY_KEY = "ata-crm:city";
+const CHANNEL = "ata-crm";
 
 const DEFAULT_TABS = [
   "Manchester",
@@ -89,7 +103,10 @@ export function CrmProvider({ children }: { children: React.ReactNode }) {
   const [leads, setLeads] = useState<LeadRecord[]>([]);
   const [clients, setClients] = useState<ClientOnboardingRecord[]>([]);
   const [services, setServices] = useState<ServiceItem[]>(DEFAULT_SERVICES);
+  const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
   const [sheetUrl, setSheetUrl] = useState(DEFAULT_SHEET_URL);
+  const sheetUrlDirty = useRef(false);
+  const [city, setCityState] = useState("");
   const [tabs, setTabs] = useState<string[]>(DEFAULT_TABS);
   const [tabsLoaded, setTabsLoaded] = useState(false);
   const [selectedTab, setSelectedTabState] = useState("Manchester");
@@ -100,6 +117,22 @@ export function CrmProvider({ children }: { children: React.ReactNode }) {
       if (saved) setSelectedTabState(saved);
     } catch {
       // storage unavailable: keep the default
+    }
+  }, []);
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem(CITY_KEY);
+      if (saved) setCityState(saved);
+    } catch {
+      // ignore
+    }
+  }, []);
+  const setCity = useCallback((next: string) => {
+    setCityState(next);
+    try {
+      localStorage.setItem(CITY_KEY, next);
+    } catch {
+      // ignore
     }
   }, []);
   const setSelectedTab = useCallback((tab: string) => {
@@ -120,6 +153,18 @@ export function CrmProvider({ children }: { children: React.ReactNode }) {
   leadsRef.current = leads;
   // A background refresh must never overwrite a local change it did not see:
   // `epoch` bumps whenever we change leads locally, `pendingSaves` counts saves still in flight.
+  const channelRef = useRef<BroadcastChannel | null>(null);
+  const notifyOthers = useCallback(() => {
+    try {
+      channelRef.current?.postMessage("changed");
+    } catch {
+      // other tabs just fall back to the 5 second refresh
+    }
+  }, []);
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
+  const sheetUrlRef = useRef(sheetUrl);
+  sheetUrlRef.current = sheetUrl;
   const epochRef = useRef(0);
   const pendingSavesRef = useRef(0);
 
@@ -155,6 +200,10 @@ export function CrmProvider({ children }: { children: React.ReactNode }) {
       const data = await res.json();
       // Stale: a local change started (or is still saving) after this request began.
       if (epoch !== epochRef.current || pendingSavesRef.current > 0) return;
+      if (data.settings) {
+        setSettings(data.settings);
+        if (!sheetUrlDirty.current && data.settings.sheetUrl) setSheetUrl(data.settings.sheetUrl);
+      }
       if (data.services?.length) setServices(data.services);
       if (data.leads?.length) setLeads(data.leads);
       if (Array.isArray(data.clients)) setClients(data.clients);
@@ -185,9 +234,21 @@ export function CrmProvider({ children }: { children: React.ReactNode }) {
       if (document.visibilityState === "visible") {
         refreshAll();
       }
-    }, 8000);
+    }, 5000);
+
+    // Another tab or window of this browser changed something: reload right away.
+    let channel: BroadcastChannel | null = null;
+    if (typeof BroadcastChannel !== "undefined") {
+      channel = new BroadcastChannel(CHANNEL);
+      channelRef.current = channel;
+      channel.onmessage = () => {
+        void loadBootstrap();
+      };
+    }
 
     return () => {
+      channel?.close();
+      channelRef.current = null;
       controller.abort();
       window.removeEventListener("focus", onFocusOrVisible);
       document.removeEventListener("visibilitychange", onFocusOrVisible);
@@ -219,6 +280,8 @@ export function CrmProvider({ children }: { children: React.ReactNode }) {
             : ["Kickoff call booked", "Access collected", "Live"];
           const optimisticClient: ClientOnboardingRecord = {
             id: `opt-${next.id}`,
+            companyId: next.id,
+            city: next.sheetTab,
             companyName: next.companyName,
             ownerName: next.ownerName,
             areaCity: next.areaCity,
@@ -262,6 +325,10 @@ export function CrmProvider({ children }: { children: React.ReactNode }) {
         Boolean(opts?.outcome) ||
         Boolean(previous && (previous.nextActionAt ?? null) !== (next.nextActionAt ?? null));
 
+      let failure: string | null = null;
+      let syncedClient: ClientOnboardingRecord | null = null;
+      // While this save is in flight a background refresh must not put the old row back.
+      pendingSavesRef.current++;
       try {
         const res = await fetch("/api/crm/leads", {
           method: "PATCH",
@@ -277,29 +344,33 @@ export function CrmProvider({ children }: { children: React.ReactNode }) {
           }),
         });
         const data = await res.json().catch(() => ({}));
-        if (res.status === 409 && data.error) return fail(data.error);
-        if (!res.ok) return fail(`Not saved: ${next.companyName}. Try again.`);
-        if (data.persisted === false) {
-          return fail(`Not saved: ${next.companyName} is not in the database yet. Try again shortly.`);
-        }
-        if (data.client) {
-          setClients((prev) => [
-            data.client,
-            ...prev.filter(
-              (c) =>
-                c.id !== data.client.id &&
-                c.companyName.toLowerCase() !== data.client.companyName.toLowerCase()
-            ),
-          ]);
-        } else {
-          void loadBootstrap();
-        }
-        return true;
+        if (res.status === 409 && data.error) failure = data.error;
+        else if (!res.ok) failure = `Not saved: ${next.companyName}. Try again.`;
+        else if (data.persisted === false) {
+          failure = `Not saved: ${next.companyName} is not in the database yet. Try again shortly.`;
+        } else syncedClient = data.client ?? null;
       } catch {
-        return fail(`Not saved: ${next.companyName}. Check your connection and try again.`);
+        failure = `Not saved: ${next.companyName}. Check your connection and try again.`;
+      } finally {
+        pendingSavesRef.current--;
       }
+
+      if (failure) return fail(failure);
+      if (syncedClient) {
+        const won = syncedClient;
+        setClients((prev) => [
+          won,
+          ...prev.filter(
+            (c) => c.id !== won.id && c.companyName.toLowerCase() !== won.companyName.toLowerCase()
+          ),
+        ]);
+      }
+      // Settle on what the database holds, and tell the other tabs and windows.
+      void loadBootstrap();
+      notifyOthers();
+      return true;
     },
-    [loadBootstrap, services]
+    [loadBootstrap, notifyOthers, services]
   );
 
   const logCallOutcome = useCallback(
@@ -313,7 +384,7 @@ export function CrmProvider({ children }: { children: React.ReactNode }) {
         setSaveError("This lead is already a client, so a call outcome can't change its stage.");
         return false;
       }
-      const next = applyOutcome(current, outcome, opts.callbackDate);
+      const next = applyOutcome(current, outcome, opts.callbackDate, settingsRef.current.callbackDelayDays);
       if (!(await updateLead(next, opts.note, { outcome }))) return false;
 
       const { label, sheetLabel } = CALL_OUTCOMES.find((o) => o.value === outcome)!;
@@ -372,12 +443,13 @@ export function CrmProvider({ children }: { children: React.ReactNode }) {
       if (ok) {
         // Swap the temporary ids for the database ones.
         await loadBootstrap();
+        notifyOthers();
         return true;
       }
       setSaveError("Synced rows were not saved to the database. Sync again.");
       return false;
     },
-    [loadBootstrap]
+    [loadBootstrap, notifyOthers]
   );
 
   const toggleOnboardingTask = useCallback(
@@ -410,13 +482,86 @@ export function CrmProvider({ children }: { children: React.ReactNode }) {
           body: JSON.stringify({ taskId, completed: nextCompleted }),
         });
         if (!res.ok) throw new Error("save failed");
+        notifyOthers();
       } catch {
         apply(!nextCompleted);
         setSaveError("Checklist change was not saved. Try again.");
       }
     },
-    []
+    [notifyOthers]
   );
+
+  const updateClient = useCallback(
+    async (
+      clientId: string,
+      patch: { aiReceptionistActive?: boolean; status?: ClientOnboardingRecord["status"] }
+    ) => {
+      const before = clientsRef.current;
+      epochRef.current++;
+      pendingSavesRef.current++;
+      setClients((prev) => prev.map((c) => (c.id === clientId ? { ...c, ...patch } : c)));
+      let ok = false;
+      try {
+        const res = await fetch("/api/crm/clients", {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ clientId, ...patch }),
+        });
+        ok = res.ok;
+      } catch {
+        // reported below
+      } finally {
+        pendingSavesRef.current--;
+      }
+      if (!ok) {
+        setClients(before);
+        setSaveError("Client change was not saved. Try again.");
+        return false;
+      }
+      void loadBootstrap();
+      notifyOthers();
+      return true;
+    },
+    [loadBootstrap, notifyOthers]
+  );
+
+  const saveSettings = useCallback(
+    async (patch: Partial<AppSettings>) => {
+      const before = settingsRef.current;
+      setSettings({ ...before, ...patch });
+      try {
+        const res = await fetch("/api/settings", {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(patch),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          setSettings(before);
+          setSaveError(data.error || "Settings were not saved. Try again.");
+          return false;
+        }
+        if (data.settings) setSettings(data.settings);
+        notifyOthers();
+        return true;
+      } catch {
+        setSettings(before);
+        setSaveError("Settings were not saved. Check your connection.");
+        return false;
+      }
+    },
+    [notifyOthers]
+  );
+
+  const setSheetUrlEdited = useCallback((url: string) => {
+    sheetUrlDirty.current = true;
+    setSheetUrl(url);
+  }, []);
+  const commitSheetUrl = useCallback(() => {
+    const url = sheetUrlRef.current.trim();
+    sheetUrlDirty.current = false;
+    if (url && url !== settingsRef.current.sheetUrl) void saveSettings({ sheetUrl: url });
+  }, [saveSettings]);
 
   const addService = useCallback(
     async (name: string, description: string) => {
@@ -473,10 +618,16 @@ export function CrmProvider({ children }: { children: React.ReactNode }) {
       saveSyncedLeads,
       clients,
       toggleOnboardingTask,
+      updateClient,
+      settings,
+      saveSettings,
+      city,
+      setCity,
       services,
       addService,
       sheetUrl,
-      setSheetUrl,
+      setSheetUrl: setSheetUrlEdited,
+      commitSheetUrl,
       tabs,
       setTabs,
       tabsLoaded,
@@ -495,6 +646,13 @@ export function CrmProvider({ children }: { children: React.ReactNode }) {
       saveSyncedLeads,
       clients,
       toggleOnboardingTask,
+      updateClient,
+      settings,
+      saveSettings,
+      city,
+      setCity,
+      setSheetUrlEdited,
+      commitSheetUrl,
       services,
       addService,
       sheetUrl,

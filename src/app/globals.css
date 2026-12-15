@@ -11,6 +11,7 @@ html {
 }
 
 body {
+  -webkit-tap-highlight-color: transparent;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
   overflow-x: hidden;
@@ -49,6 +50,15 @@ input[type="time"] {
 }
 
 .hatch { background: repeating-linear-gradient(45deg, transparent 0 4px, rgba(128,128,128,.18) 4px 6px); }
+
+/* Touch: no double-tap zoom delay on controls, and no iOS zoom-on-focus (it zooms any field under 16px). */
+button, a, summary, label, select, input, [role="button"] { touch-action: manipulation; }
+@media (max-width: 767px) {
+  input:not([type="checkbox"]):not([type="radio"]), select, textarea { font-size: 16px !important; }
+}
+
+.no-scrollbar { scrollbar-width: none; }
+.no-scrollbar::-webkit-scrollbar { display: none; }
 
 @media (prefers-reduced-motion: reduce) {
   * {

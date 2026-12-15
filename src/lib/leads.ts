@@ -5,6 +5,40 @@ export function sameTab(a?: string | null, b?: string | null): boolean {
   return (a ?? "").trim().toLowerCase() === (b ?? "").trim().toLowerCase();
 }
 
+/** The "city" is the sheet tab a lead came from (Bolton, Oldham, ...). */
+export const cityOf = (lead: { sheetTab: string }) => lead.sheetTab.trim();
+
+export function citiesOf(leads: { sheetTab: string }[]): string[] {
+  return [...new Set(leads.map(cityOf).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+}
+
+/** wa.me link for a UK-style number, or "" when there is no usable number. */
+export function whatsappUrl(phone: string): string {
+  let digits = phone.replace(/[^\d+]/g, "");
+  if (digits.startsWith("+")) digits = digits.slice(1);
+  else if (digits.startsWith("00")) digits = digits.slice(2);
+  else if (digits.startsWith("0")) digits = `44${digits.slice(1)}`;
+  return digits.length >= 8 ? `https://wa.me/${digits}` : "";
+}
+
+/** One CSV document from rows of cells (Excel-friendly, quotes escaped). */
+export function toCsv(rows: (string | number | null | undefined)[][]): string {
+  const cell = (v: string | number | null | undefined) => {
+    const t = String(v ?? "");
+    return /[",\n\r]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t;
+  };
+  return "\ufeff" + rows.map((r) => r.map(cell).join(",")).join("\r\n");
+}
+
+export function downloadCsv(filename: string, rows: (string | number | null | undefined)[][]) {
+  const url = URL.createObjectURL(new Blob([toCsv(rows)], { type: "text/csv;charset=utf-8" }));
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
 /** A callback is due when it has no date yet, or its date is today or earlier. */
 export function isCallbackDue(lead: LeadRecord, now: Date = new Date()): boolean {
   if (lead.stage !== "ATTEMPTING" && lead.stage !== "CONNECTED") return false;
@@ -59,11 +93,16 @@ export function dateInputValue(daysAhead = 0): string {
 }
 
 /** The lead as it looks after a call. callbackDate is YYYY-MM-DD, default tomorrow. */
-export function applyOutcome(lead: LeadRecord, outcome: CallOutcome, callbackDate?: string): LeadRecord {
+export function applyOutcome(
+  lead: LeadRecord,
+  outcome: CallOutcome,
+  callbackDate?: string,
+  delayDays = 1
+): LeadRecord {
   const stage = stageForOutcome(outcome);
   let next: Date | null = null;
   if (!endsFollowUp(stage)) {
-    const picked = outcome === "CALLBACK" && callbackDate ? callbackDate : dateInputValue(1);
+    const picked = outcome === "CALLBACK" && callbackDate ? callbackDate : dateInputValue(delayDays);
     const [y, m, d] = picked.split("-").map(Number);
     next = new Date(y, m - 1, d, 9);
   }

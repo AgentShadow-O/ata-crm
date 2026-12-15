@@ -73,6 +73,8 @@ export function toClientDto(cp: ClientWithRelations) {
   const contacts = [...(cp.company.contacts ?? [])];
   return {
     id: cp.id,
+    companyId: cp.companyId,
+    city: cp.company.sheetTabName || "",
     companyName: cp.company.name,
     ownerName: contacts[0]?.fullName || "Owner",
     areaCity: cp.company.areaCity || "",

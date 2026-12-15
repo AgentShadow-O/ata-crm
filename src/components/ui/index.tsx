@@ -14,7 +14,8 @@ const VARIANT: Record<Variant, string> = {
 };
 
 export function buttonClass(variant: Variant = "secondary", size: "sm" | "md" = "md") {
-  const s = size === "sm" ? "h-7 px-2.5 text-xs" : "h-9 px-3.5 text-sm";
+  // Taller on phones: a fingertip needs about 40px, a mouse pointer does not.
+  const s = size === "sm" ? "h-7 px-2.5 text-xs max-md:h-9 max-md:px-3" : "h-9 px-3.5 text-sm max-md:h-10";
   return `inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-md font-medium transition-colors disabled:pointer-events-none disabled:opacity-45 ${s} ${VARIANT[variant]}`;
 }
 
@@ -30,7 +31,7 @@ export function Button({
 
 /** Add a width class at the call site. */
 export const inputClass =
-  "h-9 min-w-0 rounded-md border border-line-strong bg-surface px-3 text-sm text-ink focus:border-accent focus:outline-none";
+  "h-9 min-w-0 rounded-md border border-line-strong max-md:h-10 bg-surface px-3 text-sm text-ink focus:border-accent focus:outline-none";
 
 export function PageHeader({ title, meta, actions }: { title: string; meta?: React.ReactNode; actions?: React.ReactNode }) {
   return (
@@ -39,7 +40,7 @@ export function PageHeader({ title, meta, actions }: { title: string; meta?: Rea
         <h1 className="text-xl font-semibold">{title}</h1>
         {meta && <div className="mt-0.5 text-sm text-muted">{meta}</div>}
       </div>
-      {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
+      {actions && <div className="flex flex-wrap items-center gap-2 max-sm:w-full">{actions}</div>}
     </div>
   );
 }
@@ -61,12 +62,12 @@ export function Panel({
   return (
     <section className={`min-w-0 rounded-lg border border-line bg-surface ${className}`}>
       {(title || actions) && (
-        <header className="flex min-h-[48px] flex-wrap items-center justify-between gap-2 border-b border-line px-5 py-2">
+        <header className="flex min-h-[48px] flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-2 sm:px-5">
           <h2 className="text-base font-semibold">{title}</h2>
           {actions && <div className="flex items-center gap-2">{actions}</div>}
         </header>
       )}
-      <div className={flush ? "" : "p-5"}>{children}</div>
+      <div className={flush ? "" : "p-4 sm:p-5"}>{children}</div>
     </section>
   );
 }
@@ -86,16 +87,16 @@ export function StatStrip({ items }: { items: Stat[] }) {
         const body = (
           <>
             <div className="text-xs font-medium text-muted">{s.label}</div>
-            <div className="tabular mt-1.5 text-3xl font-semibold">{s.value}</div>
+            <div className="tabular mt-1 text-xl font-semibold sm:mt-1.5 sm:text-3xl">{s.value}</div>
             {s.hint && <div className="mt-0.5 text-xs text-faint">{s.hint}</div>}
           </>
         );
         return s.href ? (
-          <Link key={s.label} href={s.href} className="block bg-surface p-5 transition-colors hover:bg-subtle">
+          <Link key={s.label} href={s.href} className="block bg-surface p-3.5 transition-colors hover:bg-subtle sm:p-5">
             {body}
           </Link>
         ) : (
-          <div key={s.label} className="bg-surface p-5">
+          <div key={s.label} className="bg-surface p-3.5 sm:p-5">
             {body}
           </div>
         );
@@ -134,14 +135,14 @@ export function Segmented<T extends string>({
   label: string;
 }) {
   return (
-    <div role="group" aria-label={label} className="inline-flex flex-wrap gap-0.5 rounded-md border border-line bg-subtle p-0.5">
+    <div role="group" aria-label={label} className="no-scrollbar inline-flex max-w-full gap-0.5 overflow-x-auto rounded-md border border-line bg-subtle p-0.5">
       {options.map((o) => (
         <button
           key={o.value}
           type="button"
           aria-pressed={value === o.value}
           onClick={() => onChange(o.value)}
-          className={`h-7 rounded px-3 text-xs font-medium ${value === o.value ? "border border-line-strong bg-surface text-ink" : "border border-transparent text-muted hover:text-ink"}`}
+          className={`h-7 shrink-0 whitespace-nowrap rounded px-3 text-xs font-medium max-md:h-9 ${value === o.value ? "border border-line-strong bg-surface text-ink" : "border border-transparent text-muted hover:text-ink"}`}
         >
           {o.label}
         </button>
@@ -173,7 +174,7 @@ export function Toast({ message, tone = "neutral" }: { message: string | null; t
   return (
     <div
       role="status"
-      className={`fixed bottom-5 right-5 z-[60] rounded-md px-4 py-2.5 text-sm font-medium text-white shadow-pop ${tone === "danger" ? "bg-danger" : "bg-ink"}`}
+      className={`fixed bottom-5 right-5 z-[60] rounded-md px-4 py-2.5 text-sm font-medium text-white shadow-pop max-md:inset-x-4 max-md:bottom-[calc(4.75rem+env(safe-area-inset-bottom))] max-md:right-4 max-md:text-center ${tone === "danger" ? "bg-danger" : "bg-ink"}`}
     >
       {message}
     </div>

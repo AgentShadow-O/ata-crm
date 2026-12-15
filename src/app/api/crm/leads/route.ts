@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { check, CLIENT_SELECT, db, must, toClientDto, type ClientWithRelations, type DealRow, type ServiceRow } from "@/lib/supabase";
 import { LeadRecord } from "@/lib/demo-data";
+import { loadSettings } from "@/lib/settings-server";
 import { CALL_OUTCOMES, CallOutcome, endsFollowUp, stageForOutcome } from "@/lib/leads";
 
 export const maxDuration = 60;
@@ -31,6 +32,7 @@ export async function POST(req: NextRequest) {
     const tabName = slice[0]?.sheetTab || "Manchester";
 
     const sb = db();
+    const settings = await loadSettings();
 
     // Single query to find already-saved companies in this tab
     const existingCompanies = must(
@@ -74,8 +76,8 @@ export async function POST(req: NextRequest) {
             phoneType: lead.phoneType || "UNKNOWN",
             title: lead.servicePitch || "Local SEO, AEO & GEO",
             stage: lead.stage || "SHEET_LEAD",
-            customMrr: lead.customMrr || 1200,
-            customSetupFee: lead.customSetupFee || 500,
+            customMrr: lead.customMrr || settings.defaultMrr,
+            customSetupFee: lead.customSetupFee || settings.defaultSetupFee,
           })),
         })
       );
@@ -121,6 +123,7 @@ export async function PATCH(req: NextRequest) {
     }
 
     const sb = db();
+    const settings = await loadSettings();
     const { data: company } = await sb.from("Company").select("id").eq("id", companyId).maybeSingle();
     if (!company) {
       // Not-yet-saved lead: nothing to persist.
@@ -146,7 +149,7 @@ export async function PATCH(req: NextRequest) {
     if (outcome) {
       nextActionDate = endsFollowUp(stage!)
         ? null
-        : new Date(nextActionAt ?? Date.now() + 86_400_000);
+        : new Date(nextActionAt ?? Date.now() + settings.callbackDelayDays * 86_400_000);
     } else if (nextActionAt !== undefined) {
       nextActionDate = nextActionAt === null ? null : new Date(nextActionAt);
     } else if (stageChanged && endsFollowUp(stage!)) {
