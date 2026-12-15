@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createGoogleCalendarEvent, getStoredGoogleTokens } from "@/lib/google";
-import { prisma } from "@/lib/prisma";
+import { check, db } from "@/lib/supabase";
 
 export async function POST(req: NextRequest) {
   try {
@@ -54,16 +54,16 @@ export async function POST(req: NextRequest) {
     // failure here must not report the booking as failed.
     if (body.companyId && event.id) {
       try {
-        await prisma.calendarEvent.create({
-          data: {
+        check(
+          await db().from("CalendarEvent").insert({
             companyId: body.companyId,
             googleEventId: event.id,
             title: event.title,
-            startAt: new Date(event.startAt),
-            endAt: new Date(event.endAt),
+            startAt: new Date(event.startAt).toISOString(),
+            endAt: new Date(event.endAt).toISOString(),
             meetLink: event.meetLink || null,
-          },
-        });
+          })
+        );
       } catch {
         // Lead not saved yet, or database unreachable.
       }

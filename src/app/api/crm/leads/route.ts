@@ -1,6 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { Prisma } from "@prisma/client";
-import { prisma } from "@/lib/prisma";
+import { check, CLIENT_SELECT, db, must, toClientDto, type ClientWithRelations, type DealRow, type ServiceRow } from "@/lib/supabase";
 import { LeadRecord } from "@/lib/demo-data";
 import { CALL_OUTCOMES, CallOutcome, endsFollowUp, stageForOutcome } from "@/lib/leads";
 
@@ -31,11 +30,12 @@ export async function POST(req: NextRequest) {
     const slice = leads.filter((l) => l.sheetTab?.trim().toLowerCase() !== "list").slice(0, MAX_LEADS);
     const tabName = slice[0]?.sheetTab || "Manchester";
 
+    const sb = db();
+
     // Single query to find already-saved companies in this tab
-    const existingCompanies = await prisma.company.findMany({
-      where: { sheetTabName: tabName },
-      select: { id: true, name: true },
-    });
+    const existingCompanies = must(
+      await sb.from("Company").select("id,name").eq("sheetTabName", tabName).limit(5000)
+    ) as { id: string; name: string }[];
     const existingByName = new Map(
       existingCompanies.map((c) => [c.name.toLowerCase(), c.id])
     );
@@ -49,52 +49,35 @@ export async function POST(req: NextRequest) {
       return true;
     });
 
-    // Keep sheet row numbers current for companies we already have.
-    const moved = slice.filter((l) => existingByName.has(l.companyName.toLowerCase()));
-    for (let i = 0; i < moved.length; i += 25) {
-      await Promise.all(
-        moved.slice(i, i + 25).map((l) =>
-          prisma.company.update({
-            where: { id: existingByName.get(l.companyName.toLowerCase())! },
-            data: { sheetRowNumber: l.sheetRow },
-          })
-        )
-      );
-    }
+    // Keep sheet row numbers current for companies we already have (one call).
+    const moved = slice
+      .filter((l) => existingByName.has(l.companyName.toLowerCase()))
+      .map((l) => ({ id: existingByName.get(l.companyName.toLowerCase())!, sheetRowNumber: l.sheetRow }));
+    if (moved.length) check(await sb.rpc("crm_update_sheet_rows", { p_rows: moved }));
 
-    // Create new companies in parallel batches.
-    const BATCH = 25;
+    // Create company + contact + deal for each new lead, atomically per batch.
+    const BATCH = 200;
     for (let i = 0; i < toCreate.length; i += BATCH) {
-      await Promise.all(
-        toCreate.slice(i, i + BATCH).map((lead) =>
-          prisma.company.create({
-            data: {
-              name: lead.companyName,
-              areaCity: lead.areaCity,
-              website: lead.website || undefined,
-              competitorName: lead.competitorName || undefined,
-              keyword: lead.keyword || undefined,
-              sheetSourceId: spreadsheetId || undefined,
-              sheetTabName: lead.sheetTab,
-              sheetRowNumber: lead.sheetRow,
-              contacts: {
-                create: {
-                  fullName: lead.ownerName || "Owner / Director",
-                  phone: lead.phone,
-                  phoneType: lead.phoneType,
-                },
-              },
-              deals: {
-                create: {
-                  title: lead.servicePitch || "Local SEO, AEO & GEO",
-                  stage: lead.stage || "SHEET_LEAD",
-                  customMrr: lead.customMrr || 1200,
-                  customSetupFee: lead.customSetupFee || 500,
-                },
-              },
-            },
-          })
-        )
+      check(
+        await sb.rpc("crm_create_leads", {
+          p_leads: toCreate.slice(i, i + BATCH).map((lead) => ({
+            name: lead.companyName,
+            areaCity: lead.areaCity,
+            website: lead.website || null,
+            competitorName: lead.competitorName || null,
+            keyword: lead.keyword || null,
+            sheetSourceId: spreadsheetId || null,
+            sheetTabName: lead.sheetTab,
+            sheetRowNumber: lead.sheetRow,
+            ownerName: lead.ownerName || "Owner / Director",
+            phone: lead.phone,
+            phoneType: lead.phoneType || "UNKNOWN",
+            title: lead.servicePitch || "Local SEO, AEO & GEO",
+            stage: lead.stage || "SHEET_LEAD",
+            customMrr: lead.customMrr || 1200,
+            customSetupFee: lead.customSetupFee || 500,
+          })),
+        })
       );
     }
 
@@ -137,16 +120,16 @@ export async function PATCH(req: NextRequest) {
       return NextResponse.json({ error: "nextActionAt must be an ISO date or null" }, { status: 400 });
     }
 
-    const company = await prisma.company.findUnique({
-      where: { id: companyId },
-      select: { id: true },
-    });
+    const sb = db();
+    const { data: company } = await sb.from("Company").select("id").eq("id", companyId).maybeSingle();
     if (!company) {
-      // Demo / not-yet-saved lead: nothing to persist.
+      // Not-yet-saved lead: nothing to persist.
       return NextResponse.json({ ok: true, persisted: false });
     }
 
-    const deal = await prisma.deal.findFirst({ where: { companyId } });
+    const deal = (
+      await sb.from("Deal").select("*").eq("companyId", companyId).order("createdAt", { ascending: true }).limit(1).maybeSingle()
+    ).data as DealRow | null;
     // A call outcome must never pull a won client back and drop their onboarding.
     if (outcome && deal?.stage === "CLOSED_WON") {
       return NextResponse.json(
@@ -170,110 +153,74 @@ export async function PATCH(req: NextRequest) {
       nextActionDate = null;
     }
 
-    const writes: Prisma.PrismaPromise<unknown>[] = [];
-
     if (deal) {
-      const data: Prisma.DealUpdateInput = {
+      const data: Record<string, unknown> = {
         ...(stageChanged
           ? {
               stage,
-              closedAt: stage === "CLOSED_WON" || stage === "CLOSED_LOST" ? new Date() : null,
+              closedAt: stage === "CLOSED_WON" || stage === "CLOSED_LOST" ? new Date().toISOString() : null,
             }
           : {}),
         ...(servicePitch ? { title: servicePitch } : {}),
         ...(typeof customMrr === "number" && Number.isFinite(customMrr) ? { customMrr } : {}),
-        ...(nextActionDate !== undefined ? { nextActionDate } : {}),
+        ...(nextActionDate !== undefined ? { nextActionDate: nextActionDate ? nextActionDate.toISOString() : null } : {}),
       };
       if (Object.keys(data).length) {
-        writes.push(prisma.deal.update({ where: { id: deal.id }, data }));
+        check(await sb.from("Deal").update(data).eq("id", deal.id));
       }
     }
 
     // MRR is summed from client retainers, so a new price has to reach them too.
     if (typeof customMrr === "number" && Number.isFinite(customMrr)) {
-      writes.push(prisma.clientProfile.updateMany({ where: { companyId }, data: { monthlyRetainer: customMrr } }));
+      check(await sb.from("ClientProfile").update({ monthlyRetainer: customMrr }).eq("companyId", companyId));
     }
 
     // Moving a deal away from won removes onboarding.
     if (stageChanged && stage !== "CLOSED_WON") {
-      writes.push(prisma.clientProfile.deleteMany({ where: { companyId } }));
+      check(await sb.from("ClientProfile").delete().eq("companyId", companyId));
     }
 
     const type = outcome ? "COLD_CALL" : stageChanged ? "STAGE_CHANGE" : note ? "NOTE" : null;
     if (type) {
-      writes.push(
-        prisma.activity.create({
-          data: { companyId, type, outcome: outcome ?? null, notes: note || null },
-        })
+      check(
+        await sb.from("Activity").insert({ companyId, type, outcome: outcome ?? null, notes: note || null })
       );
     }
 
-    await prisma.$transaction(writes);
-
     // Winning a deal turns the company into an onboarding client.
-    let syncedClient = null;
+    let syncedClient: ClientWithRelations | null = null;
     if (stage === "CLOSED_WON") {
-      const existing = await prisma.clientProfile.findUnique({
-        where: { companyId },
-        include: { company: { include: { contacts: true } }, tasks: true },
-      });
-      if (existing) {
-        syncedClient = existing;
-      } else {
+      const loadClient = async () =>
+        (await sb.from("ClientProfile").select(CLIENT_SELECT).eq("companyId", companyId).maybeSingle())
+          .data as ClientWithRelations | null;
+      syncedClient = await loadClient();
+      if (!syncedClient) {
         const mrr =
           typeof customMrr === "number" && Number.isFinite(customMrr)
             ? customMrr
             : (deal?.customMrr ?? 0);
-        const service = await prisma.service.findFirst({
-          where: { isActive: true },
-          orderBy: { createdAt: "asc" },
-        });
+        const service = (
+          await sb.from("Service").select("*").eq("isActive", true).order("createdAt", { ascending: true }).limit(1).maybeSingle()
+        ).data as ServiceRow | null;
         const steps = service?.onboardingSteps?.length
           ? service.onboardingSteps
           : ["Kickoff call booked", "Access collected", "Live"];
-        syncedClient = await prisma.clientProfile.create({
-          data: {
-            companyId,
-            monthlyRetainer: mrr,
-            status: "ONBOARDING",
-            targetTop3Date: new Date(Date.now() + 60 * 86_400_000),
-            tasks: {
-              create: steps.map((title) => ({
-                title,
-                serviceName: service?.name,
-              })),
-            },
-          },
-          include: { company: { include: { contacts: true } }, tasks: true },
-        });
+        check(
+          await sb.rpc("crm_create_client", {
+            p_company: companyId,
+            p_mrr: mrr,
+            p_target: new Date(Date.now() + 60 * 86_400_000).toISOString(),
+            p_service_name: service?.name ?? null,
+            p_steps: steps,
+          })
+        );
+        syncedClient = await loadClient();
       }
     }
 
     return NextResponse.json({
       ok: true,
-      client: syncedClient
-        ? {
-            id: syncedClient.id,
-            companyName: syncedClient.company.name,
-            ownerName: syncedClient.company.contacts[0]?.fullName || "Owner",
-            areaCity: syncedClient.company.areaCity || "",
-            services: ["Local SEO, AEO & GEO"],
-            monthlyRetainer: syncedClient.monthlyRetainer,
-            setupFee: 500,
-            status: syncedClient.status,
-            dayCount: Math.max(
-              1,
-              Math.ceil((Date.now() - syncedClient.startDate.getTime()) / 86_400_000)
-            ),
-            targetDays: 60,
-            aiReceptionistActive: syncedClient.aiReceptionistActive,
-            tasks: syncedClient.tasks.map((t) => ({
-              id: t.id,
-              title: t.title,
-              completed: t.completed,
-            })),
-          }
-        : null,
+      client: syncedClient ? toClientDto(syncedClient) : null,
     });
   } catch (err) {
     return NextResponse.json(

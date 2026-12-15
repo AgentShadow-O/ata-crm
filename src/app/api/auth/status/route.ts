@@ -4,7 +4,7 @@ import {
   GOOGLE_COOKIE_NAME,
   isGoogleOAuthConfigured,
 } from "@/lib/google";
-import { prisma } from "@/lib/prisma";
+import { check, db } from "@/lib/supabase";
 
 export const dynamic = "force-dynamic";
 
@@ -19,7 +19,7 @@ export async function GET() {
 
 export async function DELETE() {
   try {
-    await prisma.googleAccount.deleteMany({});
+    check(await db().from("GoogleAccount").delete().neq("id", ""));
   } catch {
     // Ignore DB errors in offline mode
   }

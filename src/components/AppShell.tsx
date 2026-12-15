@@ -81,7 +81,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     <div className="flex min-h-screen bg-canvas text-ink">
       <aside className="sticky top-0 z-20 flex h-screen w-14 shrink-0 flex-col bg-sidebar px-2 py-4 lg:w-56 lg:px-3">
         <Link href="/" className="mb-6 flex items-center gap-2.5 px-1" aria-label="ATA Consulting CRM">
-          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-canvas text-xs font-bold text-sidebar">ATA</span>
+          {/* The logo is navy on white, so it sits on a white tile against the dark sidebar. */}
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src="/logo.png" alt="" width={32} height={32} className="h-8 w-8 shrink-0 rounded-md bg-white object-contain" />
           <span className="hidden text-sm font-semibold text-white lg:block">ATA Consulting</span>
         </Link>
 

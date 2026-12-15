@@ -14,14 +14,12 @@ Vercel-hostable agency CRM for **ATA Consulting** featuring:
    npm install
    ```
 2. Copy `.env.example` to `.env` and fill in:
-   - `DATABASE_URL` (Neon or Supabase PostgreSQL)
+   - `SUPABASE_URL` and `SUPABASE_SECRET_KEY` (Supabase -> Project Settings -> API; server-side only)
    - `GOOGLE_CLIENT_ID` & `GOOGLE_CLIENT_SECRET` (with Google Sheets & Calendar scopes)
    - `NEXTAUTH_SECRET`
-3. Push schema & seed core services:
-   ```bash
-   npm run db:push
-   npm run db:seed
-   ```
+3. Create the database: paste `supabase/migrations/20261215000000_supabase_only_schema.sql` into the
+   Supabase SQL Editor and run it. It is idempotent (safe to re-run), also upgrades an existing
+   Prisma-created database in place, and seeds the core services, team members and work categories.
 4. Run locally or deploy to **Vercel**:
    ```bash
    npm run dev
@@ -30,5 +28,5 @@ Vercel-hostable agency CRM for **ATA Consulting** featuring:
 ## Daily Focus
 Shared daily task board at /work with timers, 30-minute check-ins, wrap-up and insights.
 
-1. Run `npm run db:push` once against the production database (direct connection, port 5432).
+1. Included in the same Supabase migration above.
 2. Optional: set NEXT_PUBLIC_TEAM_TZ (default Asia/Kolkata).

@@ -9,6 +9,7 @@ const sans = Instrument_Sans({ subsets: ["latin"], variable: "--font-sans", disp
 export const metadata: Metadata = {
   title: "ATA Consulting CRM",
   description: "Local SEO, AEO & GEO + AI Automation Agency CRM",
+  icons: { icon: "/logo.png", apple: "/logo.png" },
 };
 
 export const viewport: Viewport = {

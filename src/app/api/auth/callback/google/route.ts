@@ -5,7 +5,7 @@ import {
   GOOGLE_COOKIE_NAME,
   StoredGoogleTokens,
 } from "@/lib/google";
-import { prisma } from "@/lib/prisma";
+import { check, db } from "@/lib/supabase";
 
 export async function GET(req: NextRequest) {
   const code = req.nextUrl.searchParams.get("code");
@@ -34,26 +34,21 @@ export async function GET(req: NextRequest) {
     // Persist in Supabase GoogleAccount so all tabs & sessions remember the connected Gmail
     if (email && payload.access_token) {
       try {
-        await prisma.googleAccount.upsert({
-          where: { email },
-          update: {
-            accessToken: payload.access_token,
-            refreshToken: payload.refresh_token ?? undefined,
-            expiresAt: payload.expiry_date
-              ? Math.floor(payload.expiry_date / 1000)
-              : null,
-            scope: tokens.scope ?? undefined,
-          },
-          create: {
-            email,
-            accessToken: payload.access_token,
-            refreshToken: payload.refresh_token ?? undefined,
-            expiresAt: payload.expiry_date
-              ? Math.floor(payload.expiry_date / 1000)
-              : null,
-            scope: tokens.scope ?? undefined,
-          },
-        });
+        // Columns left out of the payload keep their stored value (e.g. an existing refresh token).
+        check(
+          await db()
+            .from("GoogleAccount")
+            .upsert(
+              {
+                email,
+                accessToken: payload.access_token,
+                ...(payload.refresh_token ? { refreshToken: payload.refresh_token } : {}),
+                expiresAt: payload.expiry_date ? Math.floor(payload.expiry_date / 1000) : null,
+                ...(tokens.scope ? { scope: tokens.scope } : {}),
+              },
+              { onConflict: "email" }
+            )
+        );
       } catch {
         // Cookie still persists if DB is unreachable
       }

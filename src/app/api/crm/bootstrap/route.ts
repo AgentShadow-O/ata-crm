@@ -1,24 +1,31 @@
 import { NextResponse } from "next/server";
-import { prisma } from "@/lib/prisma";
+import { db, must, toClientDto, CLIENT_SELECT, type ClientWithRelations, type CompanyRow, type ContactRow, type DealRow, type ServiceRow } from "@/lib/supabase";
 import { DEFAULT_SERVICES, LeadRecord } from "@/lib/demo-data";
 
 export const dynamic = "force-dynamic";
 
 export async function GET() {
   try {
-    const [dbServices, dbCompanies, dbClients] = await Promise.all([
-      prisma.service.findMany({ orderBy: { createdAt: "asc" } }),
-      prisma.company.findMany({
-        include: { contacts: true, deals: true },
-        orderBy: { updatedAt: "desc" },
-        take: 1000,
-      }),
-      prisma.clientProfile.findMany({
-        where: { company: { deals: { some: { stage: "CLOSED_WON" } } } },
-        include: { company: { include: { contacts: true } }, tasks: true },
-        orderBy: { createdAt: "desc" },
-      }),
+    const sb = db();
+    const [servicesRes, companiesRes, wonRes] = await Promise.all([
+      sb.from("Service").select("*").order("createdAt", { ascending: true }),
+      sb
+        .from("Company")
+        .select("*, contacts:Contact(*), deals:Deal(*)")
+        .order("updatedAt", { ascending: false })
+        .order("createdAt", { ascending: true, referencedTable: "Contact" })
+        .order("createdAt", { ascending: true, referencedTable: "Deal" })
+        .limit(1000),
+      sb.from("Deal").select("companyId").eq("stage", "CLOSED_WON"),
     ]);
+    const dbServices = must(servicesRes) as ServiceRow[];
+    const dbCompanies = must(companiesRes) as (CompanyRow & { contacts: ContactRow[]; deals: DealRow[] })[];
+    const wonIds = [...new Set((must(wonRes) as { companyId: string }[]).map((d) => d.companyId))];
+    const dbClients = wonIds.length
+      ? (must(
+          await sb.from("ClientProfile").select(CLIENT_SELECT).in("companyId", wonIds).order("createdAt", { ascending: false })
+        ) as ClientWithRelations[])
+      : [];
 
     const services =
       dbServices.length > 0
@@ -65,38 +72,15 @@ export async function GET() {
         stage,
         statusLabel,
         nextCallDate: deal?.nextActionDate
-          ? deal.nextActionDate.toLocaleDateString("en-GB")
+          ? new Date(deal.nextActionDate).toLocaleDateString("en-GB")
           : "Today",
-        nextActionAt: deal?.nextActionDate?.toISOString() ?? null,
+        nextActionAt: deal?.nextActionDate ? new Date(deal.nextActionDate).toISOString() : null,
         sheetTab: c.sheetTabName || "Manchester",
         sheetRow: c.sheetRowNumber || 1,
       };
     });
 
-    const clients = dbClients.map((cp) => {
-      const dayCount = Math.max(1, Math.ceil((Date.now() - cp.startDate.getTime()) / 86_400_000));
-      return {
-      id: cp.id,
-      companyName: cp.company.name,
-      ownerName: cp.company.contacts[0]?.fullName || "Owner",
-      areaCity: cp.company.areaCity || "",
-      services: ["Local SEO, AEO & GEO"],
-      monthlyRetainer: cp.monthlyRetainer,
-      setupFee: 500,
-      status:
-        dayCount >= 60 && !cp.aiReceptionistActive
-          ? "UPSELL_READY"
-          : (cp.status as "ONBOARDING" | "SPRINT_60_DAY" | "TOP_3_ACHIEVED" | "UPSELL_READY") || "ONBOARDING",
-      dayCount,
-      targetDays: 60,
-      aiReceptionistActive: cp.aiReceptionistActive,
-      tasks: cp.tasks.map((t) => ({
-        id: t.id,
-        title: t.title,
-        completed: t.completed,
-      })),
-      };
-    });
+    const clients = dbClients.map(toClientDto);
 
     return NextResponse.json({ services, leads, clients, persisted: true });
   } catch {

@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { prisma } from "@/lib/prisma";
+import { check, db } from "@/lib/supabase";
 
 export async function PATCH(req: NextRequest) {
   try {
@@ -10,10 +10,7 @@ export async function PATCH(req: NextRequest) {
     if (!taskId) {
       return NextResponse.json({ error: "taskId required" }, { status: 400 });
     }
-    await prisma.onboardingTask.update({
-      where: { id: taskId },
-      data: { completed },
-    });
+    check(await db().from("OnboardingTask").update({ completed }).eq("id", taskId));
     return NextResponse.json({ ok: true });
   } catch (err) {
     return NextResponse.json(

@@ -1,6 +1,6 @@
 import { google } from "googleapis";
 import { cookies } from "next/headers";
-import { prisma } from "@/lib/prisma";
+import { check, db } from "@/lib/supabase";
 
 export const GOOGLE_COOKIE_NAME = "ata_google_tokens";
 
@@ -45,15 +45,15 @@ export async function getValidGoogleAuth(tokens: StoredGoogleTokens) {
     auth.setCredentials(merged);
     if (tokens.email && merged.access_token) {
       try {
-        await prisma.googleAccount.update({
-          where: { email: tokens.email },
-          data: {
-            accessToken: merged.access_token,
-            expiresAt: merged.expiry_date
-              ? Math.floor(merged.expiry_date / 1000)
-              : null,
-          },
-        });
+        check(
+          await db()
+            .from("GoogleAccount")
+            .update({
+              accessToken: merged.access_token,
+              expiresAt: merged.expiry_date ? Math.floor(merged.expiry_date / 1000) : null,
+            })
+            .eq("email", tokens.email)
+        );
       } catch {
         // DB optional; the refresh still works for this request
       }
@@ -86,9 +86,11 @@ export async function getStoredGoogleTokens(): Promise<StoredGoogleTokens | null
           parsed.expiry_date && parsed.expiry_date <= Date.now() + 60_000;
         if (stale && parsed.email) {
           try {
-            const fresh = await prisma.googleAccount.findUnique({
-              where: { email: parsed.email },
-            });
+            const { data: fresh } = await db()
+              .from("GoogleAccount")
+              .select("*")
+              .eq("email", parsed.email)
+              .maybeSingle();
             const freshExpiry = fresh?.expiresAt ? fresh.expiresAt * 1000 : 0;
             if (fresh?.accessToken && freshExpiry > (parsed.expiry_date ?? 0)) {
               return {
@@ -110,9 +112,12 @@ export async function getStoredGoogleTokens(): Promise<StoredGoogleTokens | null
   }
 
   try {
-    const dbAccount = await prisma.googleAccount.findFirst({
-      orderBy: { updatedAt: "desc" },
-    });
+    const { data: dbAccount } = await db()
+      .from("GoogleAccount")
+      .select("*")
+      .order("updatedAt", { ascending: false })
+      .limit(1)
+      .maybeSingle();
     if (dbAccount?.accessToken) {
       return {
         access_token: dbAccount.accessToken,
