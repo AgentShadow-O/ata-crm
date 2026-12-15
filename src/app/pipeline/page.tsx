@@ -190,7 +190,7 @@ export default function PipelinePage() {
           {stage.priced && (
             <>
               <div className="truncate" title={deal.servicePitch}>{deal.servicePitch}</div>
-              <div className="tabular text-ink">{money(deal.customMrr)}/mo</div>
+              {deal.customMrr > 0 ? <div className="tabular text-ink">{money(deal.customMrr)}/mo</div> : <div className="text-faint">No price yet</div>}
             </>
           )}
           {stage.key === "CLOSED_WON" && !clientCompanyIds.has(deal.id) && (
@@ -368,7 +368,7 @@ export default function PipelinePage() {
                   <span key={items.length} className="tabular inline-block text-xs text-muted animate-count-pop">{items.length.toLocaleString("en-GB")}</span>
                 </div>
                 <div className="tabular h-4 text-xs text-muted">
-                  {stage.priced && items.length > 0 && `${money(items.reduce((s, d) => s + d.customMrr, 0))}/mo`}
+                  {stage.priced && items.some((d) => d.customMrr > 0) && `${money(items.reduce((s, d) => s + d.customMrr, 0))}/mo`}
                 </div>
               </header>
 

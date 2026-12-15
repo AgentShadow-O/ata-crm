@@ -8,6 +8,30 @@ export const maxDuration = 30;
 const OUTCOMES = ["NO_ANSWER", "GATEKEEPER", "CALLBACK", "BOOKED", "LOST"] as const;
 type Outcome = (typeof OUTCOMES)[number];
 
+// When someone picks up depends on the prospect's clock, not ours: the team is in India, the leads are in the UK.
+const LEAD_TZ = "Europe/London";
+const hourOf = new Intl.DateTimeFormat("en-GB", { timeZone: LEAD_TZ, hour: "numeric", hourCycle: "h23" });
+const weekdayOf = new Intl.DateTimeFormat("en-GB", { timeZone: LEAD_TZ, weekday: "short" });
+const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+const PHONE_LABEL: Record<string, string> = { MOBILE_WHATSAPP: "Mobile", LANDLINE: "Landline", FREEPHONE: "Freephone", UNKNOWN: "Other" };
+
+/** 9 becomes "9–10am", 11 becomes "11am–12pm". */
+function hourLabel(h: number) {
+  const part = (n: number) => ({ n: n % 12 || 12, s: n % 24 < 12 ? "am" : "pm" });
+  const a = part(h);
+  const b = part(h + 1);
+  return a.s === b.s ? `${a.n}–${b.n}${b.s}` : `${a.n}${a.s}–${b.n}${b.s}`;
+}
+
+interface Tally { calls: number; answered: number; spoke: number; booked: number }
+const blank = (): Tally => ({ calls: 0, answered: 0, spoke: 0, booked: 0 });
+function add(t: Tally, outcome: Outcome) {
+  t.calls++;
+  if (outcome !== "NO_ANSWER") t.answered++; // a person picked up (reception, owner, or anyone else)
+  if (outcome === "CALLBACK" || outcome === "BOOKED" || outcome === "LOST") t.spoke++; // a real conversation
+  if (outcome === "BOOKED") t.booked++;
+}
+
 /** Supabase returns at most 1000 rows per request, so page through. */
 async function fetchAll<T>(page: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: { message: string } | null }>): Promise<T[]> {
   const rows: T[] = [];
@@ -29,7 +53,7 @@ export async function GET(req: NextRequest) {
     const firstDay = addDays(today, -(days - 1));
     const prevFirstDay = addDays(firstDay, -days);
 
-    const [calls, companies, deals, clients] = await Promise.all([
+    const [calls, companies, deals, clients, contacts] = await Promise.all([
       fetchAll<{ companyId: string; outcome: string | null; occurredAt: string }>((a, b) =>
         sb.from("Activity").select("companyId,outcome,occurredAt").eq("type", "COLD_CALL").order("occurredAt", { ascending: true }).range(a, b)
       ),
@@ -42,7 +66,12 @@ export async function GET(req: NextRequest) {
       fetchAll<{ companyId: string; startDate: string; monthlyRetainer: number }>((a, b) =>
         sb.from("ClientProfile").select("companyId,startDate,monthlyRetainer").order("startDate", { ascending: true }).range(a, b)
       ),
+      fetchAll<{ id: string; companyId: string; phoneType: string }>((a, b) =>
+        sb.from("Contact").select("id,companyId,phoneType").order("id", { ascending: true }).range(a, b)
+      ),
     ]);
+    const phoneTypeOf = new Map<string, string>();
+    for (const c of contacts) if (!phoneTypeOf.has(c.companyId)) phoneTypeOf.set(c.companyId, c.phoneType);
 
     // The sheet's "list" tab is an index of cities, not businesses.
     const real = companies.filter((c) => (c.sheetTabName ?? "").toLowerCase() !== "list");
@@ -56,23 +85,50 @@ export async function GET(req: NextRequest) {
     const outcomeTotals: Record<Outcome, number> = { NO_ANSWER: 0, GATEKEEPER: 0, CALLBACK: 0, BOOKED: 0, LOST: 0 };
     let prevCalls = 0;
     let prevBooked = 0;
+    let prevAnswered = 0;
+    let prevSpoke = 0;
+    const byPhone = new Map<string, Tally>();
+    const byHour = new Map<number, Tally>();
+    const byWeekday = new Map<string, Tally>();
+    const byCallCity = new Map<string, Tally>();
+    const tally = <K,>(m: Map<K, Tally>, k: K, outcome: Outcome) => {
+      const t = m.get(k) ?? blank();
+      add(t, outcome);
+      m.set(k, t);
+    };
     for (const c of calls) {
-      const key = dayKeyOf(new Date(c.occurredAt));
+      const when = new Date(c.occurredAt);
+      const key = dayKeyOf(when);
       const outcome = (c.outcome ?? "") as Outcome;
       if (key >= prevFirstDay && key < firstDay) {
         prevCalls++;
         if (outcome === "BOOKED") prevBooked++;
+        if (OUTCOMES.includes(outcome) && outcome !== "NO_ANSWER") prevAnswered++;
+        if (outcome === "CALLBACK" || outcome === "BOOKED" || outcome === "LOST") prevSpoke++;
       }
       const bucket = perDay.get(key);
       if (bucket && OUTCOMES.includes(outcome)) {
         bucket[outcome]++;
         outcomeTotals[outcome]++;
+        tally(byPhone, PHONE_LABEL[phoneTypeOf.get(c.companyId) ?? "UNKNOWN"] ?? "Other", outcome);
+        tally(byHour, Number(hourOf.format(when)), outcome);
+        tally(byWeekday, weekdayOf.format(when), outcome);
+        tally(byCallCity, cityOfCompany.get(c.companyId) ?? "Unknown", outcome);
       }
     }
+    const rowsOf = <K extends string | number>(m: Map<K, Tally>, label: (k: K) => string, order: (a: K, b: K) => number) =>
+      [...m.entries()].sort(([a], [b]) => order(a, b)).map(([k, t]) => ({ key: String(k), label: label(k), ...t }));
+    const breakdown = {
+      phone: rowsOf(byPhone, (k) => k, (a, b) => ["Mobile", "Landline", "Freephone", "Other"].indexOf(a) - ["Mobile", "Landline", "Freephone", "Other"].indexOf(b)),
+      hour: rowsOf(byHour, hourLabel, (a, b) => a - b),
+      weekday: rowsOf(byWeekday, (d) => d, (a, b) => WEEKDAYS.indexOf(a) - WEEKDAYS.indexOf(b)),
+      city: rowsOf(byCallCity, (c) => c, (a, b) => (byCallCity.get(b)?.calls ?? 0) - (byCallCity.get(a)?.calls ?? 0)),
+    };
     const daily = [...perDay.entries()].map(([day, o]) => ({ day, ...o, total: OUTCOMES.reduce((n, k) => n + o[k], 0) }));
     const callsTotal = daily.reduce((n, d) => n + d.total, 0);
     const callsToday = perDay.get(today) ? OUTCOMES.reduce((n, k) => n + perDay.get(today)![k], 0) : 0;
     const spoke = outcomeTotals.CALLBACK + outcomeTotals.BOOKED + outcomeTotals.LOST;
+    const answered = callsTotal - outcomeTotals.NO_ANSWER;
 
     // ── Funnel and per-city table (all time, current state of every lead) ──
     const calledIds = new Set<string>();
@@ -117,6 +173,19 @@ export async function GET(req: NextRequest) {
     }
     const byCity = [...cityMap.values()].sort((a, b) => b.leads - a.leads);
 
+    // ── How far through the list, and how long the rest will take at the current pace ──
+    const activeDays = daily.filter((d) => d.total > 0).length;
+    const perActiveDay = activeDays ? callsTotal / activeDays : 0;
+    const remaining = Math.max(0, funnel.leads - funnel.called);
+    const coverage = {
+      leads: funnel.leads,
+      called: funnel.called,
+      remaining,
+      activeDays,
+      perActiveDay,
+      daysLeft: perActiveDay > 0 ? Math.ceil(remaining / perActiveDay) : null,
+    };
+
     // ── Active MRR by month (last 12 months, cumulative by client start date) ──
     const months: { month: string; mrr: number; clients: number }[] = [];
     const [ty, tm] = today.split("-").map(Number);
@@ -138,7 +207,12 @@ export async function GET(req: NextRequest) {
       days,
       daily,
       outcomeTotals,
-      calls: { total: callsTotal, today: callsToday, previous: prevCalls, spoke, booked: outcomeTotals.BOOKED, previousBooked: prevBooked },
+      calls: {
+        total: callsTotal, today: callsToday, previous: prevCalls, spoke, answered,
+        booked: outcomeTotals.BOOKED, previousBooked: prevBooked, previousAnswered: prevAnswered, previousSpoke: prevSpoke,
+      },
+      breakdown,
+      coverage,
       funnel,
       byCity,
       months,

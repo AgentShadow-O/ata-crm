@@ -194,7 +194,7 @@ function DrawerBody({
   const [reload, setReload] = useState(0);
   // Price is edited as text and committed on blur/Enter, so typing never
   // fires a network PATCH per keystroke.
-  const [mrrDraft, setMrrDraft] = useState(String(lead.customMrr));
+  const [mrrDraft, setMrrDraft] = useState(lead.customMrr ? String(lead.customMrr) : "");
   const closeRef = useRef<HTMLButtonElement>(null);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
@@ -203,7 +203,7 @@ function DrawerBody({
 
   // A reverted save or a background refresh must show in the field too.
   useEffect(() => {
-    setMrrDraft(String(lead.customMrr));
+    setMrrDraft(lead.customMrr ? String(lead.customMrr) : "");
   }, [lead.customMrr]);
 
   // Mount-only: focus the close button, lock page scroll, close on Escape.
@@ -267,7 +267,7 @@ function DrawerBody({
   const commitMrr = () => {
     const parsed = Math.max(0, Number(mrrDraft));
     const next = Number.isFinite(parsed) ? parsed : 0;
-    setMrrDraft(String(next));
+    setMrrDraft(next ? String(next) : "");
     if (next !== lead.customMrr) {
       onUpdateLead({ ...lead, customMrr: next });
     }
@@ -492,6 +492,7 @@ function DrawerBody({
                 inputMode="decimal"
                 value={mrrDraft}
                 onChange={(e) => setMrrDraft(e.target.value)}
+                placeholder="Not quoted yet"
                 onBlur={commitMrr}
                 onKeyDown={(e) => {
                   if (e.key === "Enter") {

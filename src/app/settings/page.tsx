@@ -48,8 +48,6 @@ function PreferencesPanel() {
       callbackDelayDays: Number(draft.callbackDelayDays),
       bookingDurationMin: Number(draft.bookingDurationMin),
       bookingTime: draft.bookingTime,
-      defaultMrr: Number(draft.defaultMrr),
-      defaultSetupFee: Number(draft.defaultSetupFee),
       dayCapacityHours: Number(draft.dayCapacityHours),
     });
     setSaving(false);
@@ -79,12 +77,6 @@ function PreferencesPanel() {
           <Field label="Usual booking time" hint="Pre-filled in the booking form (UK time for UK numbers).">
             <input type="time" value={draft.bookingTime} onChange={set("bookingTime")} className={`${inputClass} mt-1 w-full`} />
           </Field>
-          <Field label="Starting monthly price (£)" hint="Used for new leads until a price is quoted.">
-            <input type="number" min={0} value={draft.defaultMrr} onChange={set("defaultMrr")} className={`${inputClass} tabular mt-1 w-full`} />
-          </Field>
-          <Field label="Starting setup fee (£)">
-            <input type="number" min={0} value={draft.defaultSetupFee} onChange={set("defaultSetupFee")} className={`${inputClass} tabular mt-1 w-full`} />
-          </Field>
           <Field label="Working day (hours)" hint="Focus warns when planned work goes past this.">
             <input type="number" min={1} max={16} step="0.5" value={draft.dayCapacityHours} onChange={set("dayCapacityHours")} className={`${inputClass} tabular mt-1 w-full`} />
           </Field>
@@ -108,8 +100,6 @@ function toDraft(s: AppSettings): Record<keyof AppSettings, string> {
   return {
     sheetUrl: s.sheetUrl,
     dailyCallTarget: String(s.dailyCallTarget),
-    defaultMrr: String(s.defaultMrr),
-    defaultSetupFee: String(s.defaultSetupFee),
     callbackDelayDays: String(s.callbackDelayDays),
     bookingDurationMin: String(s.bookingDurationMin),
     bookingTime: s.bookingTime,

@@ -76,8 +76,8 @@ export async function POST(req: NextRequest) {
             phoneType: lead.phoneType || "UNKNOWN",
             title: lead.servicePitch || "Local SEO, AEO & GEO",
             stage: lead.stage || "SHEET_LEAD",
-            customMrr: lead.customMrr || settings.defaultMrr,
-            customSetupFee: lead.customSetupFee || settings.defaultSetupFee,
+            customMrr: lead.customMrr || 0,
+            customSetupFee: lead.customSetupFee || 0,
           })),
         })
       );

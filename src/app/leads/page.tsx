@@ -260,12 +260,16 @@ function LeadsView() {
     let due = 0;
     let booked = 0;
     let mobile = 0;
+    let landline = 0;
+    let other = 0;
     for (const l of leads) {
       if (isCallbackDue(l)) due++;
       if (l.stage === "CALL_BOOKED") booked++;
       if (l.phoneType === "MOBILE_WHATSAPP") mobile++;
+      else if (l.phoneType === "LANDLINE") landline++;
+      else other++;
     }
-    return { due, booked, mobile };
+    return { due, booked, mobile, landline, other };
   }, [leads]);
 
   // Due callbacks first; otherwise whatever is on screen that can still be called.
@@ -501,7 +505,7 @@ function LeadsView() {
           { label: "Leads", value: leads.length },
           { label: "Callbacks due", value: counts.due },
           { label: "Calls booked", value: counts.booked },
-          { label: "Mobile numbers", value: counts.mobile },
+          { label: "Mobile numbers", value: counts.mobile, hint: `${counts.landline} landline · ${counts.other} other. All can be called.` },
         ]}
       />
 
@@ -576,7 +580,7 @@ function LeadsView() {
                       <span className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted">
                         <span>{lead.sheetTab}</span>
                         <Status tone={status.tone}>{status.label}</Status>
-                        {showsMoney(lead.stage) && <span className="tabular text-ink">{money(lead.customMrr)}/mo</span>}
+                        {showsMoney(lead.stage) && lead.customMrr > 0 && <span className="tabular text-ink">{money(lead.customMrr)}/mo</span>}
                       </span>
                       {(known(lead.ownerName) || phone) && (
                         <span className="tabular mt-0.5 block text-xs text-muted">
@@ -681,7 +685,7 @@ function LeadsView() {
                           <Status tone={status.tone}>{status.label}</Status>
                         </td>
                         <td className="tabular hidden px-4 py-2 text-right lg:table-cell">
-                          {showsMoney(lead.stage) ? money(lead.customMrr) : <span className="text-faint">-</span>}
+                          {showsMoney(lead.stage) && lead.customMrr > 0 ? money(lead.customMrr) : <span className="text-faint">-</span>}
                         </td>
                         <td className="px-4 py-2" onClick={(e) => e.stopPropagation()}>
                           <div className="flex items-center justify-end gap-1.5">

@@ -6,9 +6,6 @@ export interface AppSettings {
   sheetUrl: string;
   /** Cold calls the team aims to log per day. */
   dailyCallTarget: number;
-  /** Price a new lead starts with until a deal is quoted. */
-  defaultMrr: number;
-  defaultSetupFee: number;
   /** When a call ends with No answer / Gatekeeper, the next attempt is this many days away. */
   callbackDelayDays: number;
   bookingDurationMin: number;
@@ -21,8 +18,6 @@ export interface AppSettings {
 export const DEFAULT_SETTINGS: AppSettings = {
   sheetUrl: DEFAULT_SHEET_URL,
   dailyCallTarget: 40,
-  defaultMrr: 1200,
-  defaultSetupFee: 500,
   callbackDelayDays: 1,
   bookingDurationMin: 30,
   bookingTime: "10:00",
@@ -35,8 +30,6 @@ const num = (min: number, max: number) => (v: unknown) =>
 const RULES: { [K in keyof AppSettings]: (v: unknown) => AppSettings[K] | undefined } = {
   sheetUrl: (v) => (typeof v === "string" && v.trim() ? v.trim() : undefined),
   dailyCallTarget: num(1, 500),
-  defaultMrr: num(0, 100000),
-  defaultSetupFee: num(0, 100000),
   callbackDelayDays: num(1, 30),
   bookingDurationMin: (v) => ([15, 30, 45, 60].includes(v as number) ? (v as number) : undefined),
   bookingTime: (v) => (typeof v === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(v) ? v : undefined),

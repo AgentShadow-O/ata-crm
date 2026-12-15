@@ -70,8 +70,8 @@ export async function GET() {
         competitorName: c.competitorName || "",
         keyword: c.keyword || "",
         servicePitch: deal?.title || "Local SEO, AEO & GEO",
-        customMrr: deal?.customMrr ?? settings.defaultMrr,
-        customSetupFee: deal?.customSetupFee ?? settings.defaultSetupFee,
+        customMrr: deal?.customMrr ?? 0,
+        customSetupFee: deal?.customSetupFee ?? 0,
         stage,
         statusLabel,
         nextCallDate: deal?.nextActionDate

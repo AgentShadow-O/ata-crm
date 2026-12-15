@@ -1,5 +1,4 @@
 import { NextRequest, NextResponse } from "next/server";
-import { loadSettings } from "@/lib/settings-server";
 import {
   classifyUkOrUsPhone,
   extractSpreadsheetId,
@@ -58,7 +57,6 @@ export async function POST(req: NextRequest) {
       tabName?: string;
     };
 
-    const settings = await loadSettings();
     if (!body.sheetUrlOrId || !body.tabName) {
       return NextResponse.json(
         { error: "sheetUrlOrId and tabName are required" },
@@ -138,8 +136,8 @@ export async function POST(req: NextRequest) {
           competitorName: row[14] ?? "",
           keyword: row[21] ?? "",
           servicePitch: "Local SEO, AEO & GEO",
-          customMrr: settings.defaultMrr,
-          customSetupFee: settings.defaultSetupFee,
+          customMrr: 0, // no fixed pricing: a price is only set when one is quoted
+          customSetupFee: 0,
           stage: lost
             ? "CLOSED_LOST"
             : statusLabel === "booked"
