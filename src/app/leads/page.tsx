@@ -11,7 +11,7 @@ import React, {
 import { useSearchParams } from "next/navigation";
 import { Phone, RefreshCw, Search } from "lucide-react";
 import { LeadRecord } from "@/lib/demo-data";
-import { CallOutcome, isCallbackDue, known, leadStatus, showsMoney } from "@/lib/leads";
+import { CallOutcome, isCallbackDue, known, leadStatus, sameTab, showsMoney } from "@/lib/leads";
 import { LeadDrawer, OutcomeButtons } from "@/components/LeadDrawer";
 import { DEFAULT_SHEET_URL, useCrm } from "@/components/CrmProvider";
 import {
@@ -72,7 +72,7 @@ export default function LeadsPage() {
 
 function LeadsView() {
   const {
-    leads,
+    leads: allLeads,
     leadsLoaded,
     updateLead,
     logCallOutcome,
@@ -103,8 +103,10 @@ function LeadsView() {
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const drawerRef = useRef(drawer);
   drawerRef.current = drawer;
-  const leadsRef = useRef(leads);
-  leadsRef.current = leads;
+  const leadsRef = useRef(allLeads);
+  leadsRef.current = allLeads;
+  // This page works on one location (sheet tab) at a time; the dropdown switches it.
+  const leads = useMemo(() => allLeads.filter((l) => sameTab(l.sheetTab, selectedTab)), [allLeads, selectedTab]);
 
   // Header search (?q=...) stays in sync even when already on this page.
   useEffect(() => {
@@ -290,7 +292,7 @@ function LeadsView() {
   };
 
   const selectedLead = drawer
-    ? (leads.find((l) => l.id === drawer.ids[drawer.index]) ?? null)
+    ? (allLeads.find((l) => l.id === drawer.ids[drawer.index]) ?? null)
     : null;
   const visible = filtered.slice(0, visibleCount);
 
@@ -377,7 +379,7 @@ function LeadsView() {
           !leadsLoaded && leads.length === 0 ? (
             <EmptyState title="Loading leads" />
           ) : leads.length === 0 ? (
-            <EmptyState title="No leads synced yet" body="Choose a sheet tab and press Sync." />
+            <EmptyState title={`No leads for ${selectedTab} yet`} body="Press Sync to pull this location from the sheet." />
           ) : (
             <EmptyState
               title={view === "due" && !query ? "No callbacks due" : "Nothing matches"}

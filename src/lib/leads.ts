@@ -1,5 +1,10 @@
 import type { LeadRecord } from "@/lib/demo-data";
 
+/** Sheet tab names compare case-insensitively, ignoring stray spaces. */
+export function sameTab(a?: string | null, b?: string | null): boolean {
+  return (a ?? "").trim().toLowerCase() === (b ?? "").trim().toLowerCase();
+}
+
 /** A callback is due when it has no date yet, or its date is today or earlier. */
 export function isCallbackDue(lead: LeadRecord, now: Date = new Date()): boolean {
   if (lead.stage !== "ATTEMPTING" && lead.stage !== "CONNECTED") return false;

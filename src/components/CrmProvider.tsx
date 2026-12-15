@@ -15,7 +15,7 @@ import {
   LeadRecord,
   ServiceItem,
 } from "@/lib/demo-data";
-import { applyOutcome, CALL_OUTCOMES, CallOutcome, endsFollowUp } from "@/lib/leads";
+import { applyOutcome, CALL_OUTCOMES, CallOutcome, endsFollowUp, sameTab } from "@/lib/leads";
 import { Toast } from "@/components/ui";
 
 export const DEFAULT_SHEET_URL =
@@ -64,6 +64,8 @@ interface CrmContextValue {
 
 const CrmContext = createContext<CrmContextValue | null>(null);
 
+const SELECTED_TAB_KEY = "ata-crm:selected-tab";
+
 const DEFAULT_TABS = [
   "Manchester",
   "Salford",
@@ -90,7 +92,24 @@ export function CrmProvider({ children }: { children: React.ReactNode }) {
   const [sheetUrl, setSheetUrl] = useState(DEFAULT_SHEET_URL);
   const [tabs, setTabs] = useState<string[]>(DEFAULT_TABS);
   const [tabsLoaded, setTabsLoaded] = useState(false);
-  const [selectedTab, setSelectedTab] = useState("Manchester");
+  const [selectedTab, setSelectedTabState] = useState("Manchester");
+  // Remember the chosen location across reloads.
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem(SELECTED_TAB_KEY);
+      if (saved) setSelectedTabState(saved);
+    } catch {
+      // storage unavailable: keep the default
+    }
+  }, []);
+  const setSelectedTab = useCallback((tab: string) => {
+    setSelectedTabState(tab);
+    try {
+      localStorage.setItem(SELECTED_TAB_KEY, tab);
+    } catch {
+      // ignore
+    }
+  }, []);
   const [leadsLoaded, setLeadsLoaded] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
 
@@ -99,6 +118,10 @@ export function CrmProvider({ children }: { children: React.ReactNode }) {
   clientsRef.current = clients;
   const leadsRef = useRef(leads);
   leadsRef.current = leads;
+  // A background refresh must never overwrite a local change it did not see:
+  // `epoch` bumps whenever we change leads locally, `pendingSaves` counts saves still in flight.
+  const epochRef = useRef(0);
+  const pendingSavesRef = useRef(0);
 
   useEffect(() => {
     if (!saveError) return;
@@ -122,6 +145,7 @@ export function CrmProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const loadBootstrap = useCallback(async (signal?: AbortSignal) => {
+    const epoch = epochRef.current;
     try {
       const res = await fetch("/api/crm/bootstrap", {
         cache: "no-store",
@@ -129,6 +153,8 @@ export function CrmProvider({ children }: { children: React.ReactNode }) {
       });
       if (!res.ok) return;
       const data = await res.json();
+      // Stale: a local change started (or is still saving) after this request began.
+      if (epoch !== epochRef.current || pendingSavesRef.current > 0) return;
       if (data.services?.length) setServices(data.services);
       if (data.leads?.length) setLeads(data.leads);
       if (Array.isArray(data.clients)) setClients(data.clients);
@@ -178,6 +204,7 @@ export function CrmProvider({ children }: { children: React.ReactNode }) {
           ? { ...updated, nextActionAt: null, nextCallDate: "Today" }
           : updated;
       const previousClients = clientsRef.current;
+      epochRef.current++;
       leadsRef.current = leadsRef.current.map((l) => (l.id === next.id ? next : l));
       setLeads((prev) => prev.map((l) => (l.id === next.id ? next : l)));
 
@@ -324,20 +351,28 @@ export function CrmProvider({ children }: { children: React.ReactNode }) {
 
   const saveSyncedLeads = useCallback(
     async (newLeads: LeadRecord[], spreadsheetId?: string) => {
-      // Show rows instantly; persist + swap to DB-backed ids in the background.
-      setLeads(newLeads);
+      // Show this tab's rows instantly (other tabs stay as they are); persist in the background.
+      const tab = newLeads[0]?.sheetTab;
+      epochRef.current++;
+      pendingSavesRef.current++;
+      setLeads((prev) => [...prev.filter((l) => !sameTab(l.sheetTab, tab)), ...newLeads]);
+      let ok = false;
       try {
         const res = await fetch("/api/crm/leads", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ leads: newLeads, spreadsheetId }),
         });
-        if (res.ok) {
-          await loadBootstrap();
-          return true;
-        }
+        ok = res.ok;
       } catch {
         // reported below
+      } finally {
+        pendingSavesRef.current--;
+      }
+      if (ok) {
+        // Swap the temporary ids for the database ones.
+        await loadBootstrap();
+        return true;
       }
       setSaveError("Synced rows were not saved to the database. Sync again.");
       return false;
