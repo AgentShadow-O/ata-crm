@@ -388,12 +388,13 @@ export function CrmProvider({ children }: { children: React.ReactNode }) {
       if (!(await updateLead(next, opts.note, { outcome }))) return false;
 
       const { label, sheetLabel } = CALL_OUTCOMES.find((o) => o.value === outcome)!;
-      // Rows 1-2 are headers, so anything lower than 3 is not a real lead row.
-      if (next.sheetRow < 3) {
+      // Row 1 is always the header row, so a lead can never sit above row 2. (The server also checks
+      // the tab's real header row, so a sheet with extra header rows is still safe.)
+      if (next.sheetRow < 2) {
         opts.onSheet?.(`Saved: ${label}`);
         return true;
       }
-      // Column AC: the meeting or callback date when there is one, otherwise the day of the call.
+      // The sheet's Call date column: the meeting or callback date when there is one, otherwise the day of the call.
       const callDate = next.nextActionAt ? new Date(next.nextActionAt) : new Date();
       void fetch("/api/sheets/sync", {
         method: "PATCH",

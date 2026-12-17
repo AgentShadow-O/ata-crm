@@ -1,6 +1,7 @@
 import { google } from "googleapis";
 import { cookies } from "next/headers";
 import { check, db } from "@/lib/supabase";
+import { colLetter, detectLayout } from "@/lib/sheetLayout";
 
 export const GOOGLE_COOKIE_NAME = "ata_google_tokens";
 
@@ -211,14 +212,40 @@ export async function updateGoogleSheetCallOutcome(
 ) {
   const auth = await getValidGoogleAuth(tokens);
   const sheets = google.sheets({ version: "v4", auth });
-  // Update Column AB (Status) and Column AC (Call date) in the 29-column layout
-  await sheets.spreadsheets.values.update({
+  const tab = quoteSheetName(tabName);
+
+  // Find the tab's Status / Call date columns from its header row.
+  const head = (
+    await sheets.spreadsheets.values.get({ spreadsheetId, range: `${tab}!A1:AC3` })
+  ).data.values as string[][] | undefined;
+  const layout = detectLayout(head ?? []);
+  if (!layout) {
+    throw new Error(`"${tabName}" has no header row with a Name and a Phone column, so the sheet was not updated.`);
+  }
+  if (rowNumber <= layout.headerRow) {
+    throw new Error(`Row ${rowNumber} is a header row, so the sheet was not updated.`);
+  }
+
+  let { status, callDate: dateCol } = layout.cols;
+  let nextFree = layout.width;
+  const data: { range: string; values: string[][] }[] = [];
+  // A tab without these columns gets them added after its last column.
+  if (status < 0) {
+    status = nextFree++;
+    data.push({ range: `${tab}!${colLetter(status)}${layout.headerRow}`, values: [["Call status"]] });
+  }
+  if (dateCol < 0) {
+    dateCol = nextFree++;
+    data.push({ range: `${tab}!${colLetter(dateCol)}${layout.headerRow}`, values: [["Call date"]] });
+  }
+  data.push(
+    { range: `${tab}!${colLetter(status)}${rowNumber}`, values: [[outcome]] },
+    { range: `${tab}!${colLetter(dateCol)}${rowNumber}`, values: [[callDate]] }
+  );
+
+  await sheets.spreadsheets.values.batchUpdate({
     spreadsheetId,
-    range: `${quoteSheetName(tabName)}!AB${rowNumber}:AC${rowNumber}`,
-    valueInputOption: "USER_ENTERED",
-    requestBody: {
-      values: [[outcome, callDate]],
-    },
+    requestBody: { valueInputOption: "USER_ENTERED", data },
   });
 }
 

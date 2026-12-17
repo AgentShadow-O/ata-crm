@@ -12,6 +12,7 @@ import { useSearchParams } from "next/navigation";
 import { Download, Phone, RefreshCw, Search } from "lucide-react";
 import { LeadRecord } from "@/lib/demo-data";
 import { CallOutcome, citiesOf, dateInputValue, downloadCsv, isCallbackDue, known, leadStatus, sameTab, showsMoney } from "@/lib/leads";
+import { isLeadTab } from "@/lib/sheetLayout";
 import { LeadDrawer, OutcomeButtons } from "@/components/LeadDrawer";
 import { DEFAULT_SHEET_URL, useCrm } from "@/components/CrmProvider";
 import {
@@ -53,7 +54,7 @@ interface DrawerState {
 function tabTitlesFrom(data: { tabs?: { title: string }[] }): string[] {
   return (data.tabs ?? [])
     .map((t) => t.title)
-    .filter((t) => t.toLowerCase() !== "list");
+    .filter(isLeadTab);
 }
 
 function matchesView(lead: LeadRecord, view: View): boolean {
@@ -235,7 +236,7 @@ function LeadsView() {
         );
         notify(`Synced ${data.imported} leads from "${syncTab}"`);
       } else {
-        notify(`No data rows found in "${syncTab}"`);
+        notify(data.note || `No data rows found in "${syncTab}"`);
       }
     } catch {
       notify("Sync failed");
@@ -367,7 +368,7 @@ function LeadsView() {
 
   /** Pull every city from the sheet one after the other, so nothing is stale. */
   const syncAllCities = async () => {
-    const list = tabs.filter((t) => t.toLowerCase() !== "list");
+    const list = tabs.filter(isLeadTab);
     if (list.length === 0 || syncing || savingSync) return;
     setSyncing(true);
     setOutcomeRow(null);

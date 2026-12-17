@@ -51,7 +51,7 @@ export function isCallbackDue(lead: LeadRecord, now: Date = new Date()): boolean
 export type CallOutcome = "NO_ANSWER" | "GATEKEEPER" | "CALLBACK" | "BOOKED" | "LOST";
 
 /**
- * sheetLabel is what goes into column AB. The sheet sync reads "call" as a
+ * sheetLabel is what goes into the sheet's Status column. The sheet sync reads "call" as a
  * callback and "book" as booked, so keep those words in the labels.
  */
 export const CALL_OUTCOMES: { value: CallOutcome; label: string; sheetLabel: string }[] = [

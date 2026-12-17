@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/supabase";
+import { activeSheetFilter, loadActiveSheetId } from "@/lib/settings-server";
 
 export const dynamic = "force-dynamic";
 
@@ -9,13 +10,18 @@ export async function GET(req: NextRequest) {
 
   // Deep check for the Settings page: can we reach the database, and has each migration been run?
   const sb = db;
+  const activeSheet = await loadActiveSheetId();
   const count = async (table: string) => {
     try {
       // A real select (not a HEAD request): HEAD failures come back without an error body,
       // which made a missing table look like an empty one.
       let q = sb().from(table).select("*", { count: "exact" });
       // The sheet's "list" tab is a city index the app hides everywhere, so it isn't a lead.
-      if (table === "Company") q = q.not("sheetTabName", "ilike", "list");
+      if (table === "Company") {
+        q = q.not("sheetTabName", "ilike", "list");
+        // Only count the leads that are shown in the app (the sheet in use).
+        if (activeSheet) q = q.or(activeSheetFilter(activeSheet));
+      }
       const { count: n, error, status } = await q.limit(1);
       return error || status >= 400 ? null : (n ?? 0);
     } catch {

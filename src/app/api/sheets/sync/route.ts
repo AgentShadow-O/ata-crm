@@ -7,6 +7,7 @@ import {
   readGoogleSheetTab,
   updateGoogleSheetCallOutcome,
 } from "@/lib/google";
+import { detectLayout, isLeadTab } from "@/lib/sheetLayout";
 
 function parseCsvRows(csv: string): string[][] {
   const rows: string[][] = [];
@@ -64,8 +65,8 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    if (body.tabName.trim().toLowerCase() === "list") {
-      return NextResponse.json({ error: "The list tab is an index of cities, not leads." }, { status: 400 });
+    if (!isLeadTab(body.tabName)) {
+      return NextResponse.json({ error: `"${body.tabName}" is an index tab, not a list of leads.` }, { status: 400 });
     }
 
     const spreadsheetId = extractSpreadsheetId(body.sheetUrlOrId);
@@ -102,18 +103,29 @@ export async function POST(req: NextRequest) {
       rows = parseCsvRows(csvText);
     }
 
-    if (rows.length <= 2) {
-      return NextResponse.json({ spreadsheetId, mode, imported: 0, leads: [] });
+    // Columns are found from the header row, so any lead sheet layout works.
+    const layout = detectLayout(rows);
+    if (!layout) {
+      return NextResponse.json({
+        spreadsheetId,
+        mode,
+        imported: 0,
+        leads: [],
+        note: `"${body.tabName}" has no header row with a Name and a Phone column, so nothing was imported.`,
+      });
     }
+    const { cols } = layout;
+    const cell = (row: string[], i: number) => (i >= 0 ? String(row[i] ?? "").trim() : "");
 
     const leads = rows
-      .slice(2)
+      .slice(layout.headerRow)
       .map((row, idx) => {
-        const companyName = (row[0] ?? "").trim();
+        const companyName = cell(row, cols.name);
         if (!companyName) return null;
-        const phoneRaw = row[4] ?? "";
+        const sheetRow = layout.headerRow + 1 + idx;
+        const phoneRaw = cell(row, cols.phone);
         const classified = classifyUkOrUsPhone(phoneRaw);
-        const abStatus = (row[27] ?? "").toLowerCase();
+        const abStatus = cell(row, cols.status).toLowerCase();
         const lost = abStatus.includes("not interested");
         const statusLabel = abStatus.includes("book")
           ? "booked"
@@ -126,15 +138,15 @@ export async function POST(req: NextRequest) {
                 : "sheet lead";
 
         return {
-          id: `sheet-${body.tabName}-${idx + 3}`,
+          id: `sheet-${body.tabName}-${sheetRow}`,
           companyName,
-          ownerName: row[9] || "Owner / Director",
-          areaCity: row[12] || body.tabName,
+          ownerName: cell(row, cols.owner) || "Owner / Director",
+          areaCity: cell(row, cols.area) || body.tabName,
           phone: classified.normalized || phoneRaw || "Not listed",
           phoneType: classified.phoneType,
-          website: row[5] ?? "",
-          competitorName: row[14] ?? "",
-          keyword: row[21] ?? "",
+          website: cell(row, cols.website),
+          competitorName: cell(row, cols.competitor),
+          keyword: cell(row, cols.keyword),
           servicePitch: "Local SEO, AEO & GEO",
           customMrr: 0, // no fixed pricing: a price is only set when one is quoted
           customSetupFee: 0,
@@ -148,9 +160,9 @@ export async function POST(req: NextRequest) {
                   ? "CLOSED_WON"
                   : "SHEET_LEAD",
           statusLabel,
-          nextCallDate: row[28] || "Today",
+          nextCallDate: cell(row, cols.callDate) || "Today",
           sheetTab: body.tabName,
-          sheetRow: idx + 3,
+          sheetRow,
         };
       })
       .filter(Boolean);

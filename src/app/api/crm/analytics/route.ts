@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/supabase";
+import { loadActiveSheetId } from "@/lib/settings-server";
+import { inActiveSheet } from "@/lib/sheetLayout";
 import { addDays, dayKeyOf } from "@/lib/work-utils";
 
 export const dynamic = "force-dynamic";
@@ -53,12 +55,13 @@ export async function GET(req: NextRequest) {
     const firstDay = addDays(today, -(days - 1));
     const prevFirstDay = addDays(firstDay, -days);
 
-    const [calls, companies, deals, clients, contacts] = await Promise.all([
+    const activeSheet = await loadActiveSheetId();
+    const [allCalls, companies, deals, clients, contacts] = await Promise.all([
       fetchAll<{ companyId: string; outcome: string | null; occurredAt: string }>((a, b) =>
         sb.from("Activity").select("companyId,outcome,occurredAt").eq("type", "COLD_CALL").order("occurredAt", { ascending: true }).range(a, b)
       ),
-      fetchAll<{ id: string; sheetTabName: string | null }>((a, b) =>
-        sb.from("Company").select("id,sheetTabName").order("createdAt", { ascending: true }).range(a, b)
+      fetchAll<{ id: string; sheetTabName: string | null; sheetSourceId: string | null }>((a, b) =>
+        sb.from("Company").select("id,sheetTabName,sheetSourceId").order("createdAt", { ascending: true }).range(a, b)
       ),
       fetchAll<{ companyId: string; stage: string; customMrr: number; createdAt: string; closedAt: string | null }>((a, b) =>
         sb.from("Deal").select("companyId,stage,customMrr,createdAt,closedAt").order("createdAt", { ascending: true }).range(a, b)
@@ -73,9 +76,15 @@ export async function GET(req: NextRequest) {
     const phoneTypeOf = new Map<string, string>();
     for (const c of contacts) if (!phoneTypeOf.has(c.companyId)) phoneTypeOf.set(c.companyId, c.phoneType);
 
-    // The sheet's "list" tab is an index of cities, not businesses.
-    const real = companies.filter((c) => (c.sheetTabName ?? "").toLowerCase() !== "list");
+    // The sheet's "list" tab is an index of cities, not businesses. Leads from a sheet that is not
+    // the one in use stay in the database but are left out of every number here.
+    const real = companies.filter(
+      (c) => (c.sheetTabName ?? "").toLowerCase() !== "list" && inActiveSheet(c.sheetSourceId, activeSheet)
+    );
     const cityOfCompany = new Map(real.map((c) => [c.id, (c.sheetTabName || "Unknown").trim()]));
+    // Calls made to leads from another sheet stay in the database but are not part of these numbers,
+    // so a new campaign starts from zero instead of inheriting the last one's pickup rate.
+    const calls = allCalls.filter((c) => cityOfCompany.has(c.companyId));
 
     // ── Calls per day, this period (team timezone) ──
     const perDay = new Map<string, Record<Outcome, number>>();

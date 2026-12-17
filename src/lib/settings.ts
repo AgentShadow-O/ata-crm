@@ -1,6 +1,6 @@
 /** Shared (both founders) settings. Stored one row per key in the "Setting" table. */
 export const DEFAULT_SHEET_URL =
-  "https://docs.google.com/spreadsheets/d/1GkKKKrl_nS70MdiEmxyA2uTx30_P6V-0G5T7uh2ZXlU/edit";
+  "https://docs.google.com/spreadsheets/d/1HsnASE1bKVwZrfCmTTUVTCsDqHRe1FdafHA1YFUdZOg/edit";
 
 export interface AppSettings {
   sheetUrl: string;

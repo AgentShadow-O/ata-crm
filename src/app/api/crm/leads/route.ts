@@ -3,6 +3,7 @@ import { check, CLIENT_SELECT, db, must, toClientDto, type ClientWithRelations, 
 import { LeadRecord } from "@/lib/demo-data";
 import { loadSettings } from "@/lib/settings-server";
 import { CALL_OUTCOMES, CallOutcome, endsFollowUp, stageForOutcome } from "@/lib/leads";
+import { isLeadTab } from "@/lib/sheetLayout";
 
 export const maxDuration = 60;
 
@@ -28,16 +29,17 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "leads array required" }, { status: 400 });
     }
 
-    const slice = leads.filter((l) => l.sheetTab?.trim().toLowerCase() !== "list").slice(0, MAX_LEADS);
+    const slice = leads.filter((l) => isLeadTab(l.sheetTab ?? "")).slice(0, MAX_LEADS);
     const tabName = slice[0]?.sheetTab || "Manchester";
 
     const sb = db();
     const settings = await loadSettings();
 
-    // Single query to find already-saved companies in this tab
-    const existingCompanies = must(
-      await sb.from("Company").select("id,name").eq("sheetTabName", tabName).limit(5000)
-    ) as { id: string; name: string }[];
+    // Single query to find already-saved companies in this tab of this sheet. Scoping by sheet means
+    // two sheets that both have a "Manchester" tab can never be mistaken for each other.
+    let existingQuery = sb.from("Company").select("id,name").eq("sheetTabName", tabName);
+    if (spreadsheetId) existingQuery = existingQuery.eq("sheetSourceId", spreadsheetId);
+    const existingCompanies = must(await existingQuery.limit(5000)) as { id: string; name: string }[];
     const existingByName = new Map(
       existingCompanies.map((c) => [c.name.toLowerCase(), c.id])
     );

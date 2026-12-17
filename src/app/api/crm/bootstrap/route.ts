@@ -2,19 +2,21 @@ import { NextResponse } from "next/server";
 import { db, must, toClientDto, CLIENT_SELECT, type ClientWithRelations, type CompanyRow, type ContactRow, type DealRow, type ServiceRow } from "@/lib/supabase";
 import { DEFAULT_SERVICES, LeadRecord } from "@/lib/demo-data";
 import { DEFAULT_SETTINGS } from "@/lib/settings";
-import { loadSettings } from "@/lib/settings-server";
+import { activeSheetFilter, loadActiveSheetId, loadSettings } from "@/lib/settings-server";
 
 export const dynamic = "force-dynamic";
 
 export async function GET() {
   try {
     const sb = db();
-    const [settings, servicesRes, companiesRes, wonRes] = await Promise.all([
-      loadSettings(),
+    const settings = await loadSettings();
+    // Leads from any other sheet (e.g. the old HVAC list) stay in the database but are not shown.
+    const activeSheet = await loadActiveSheetId(settings);
+    let companyQuery = sb.from("Company").select("*, contacts:Contact(*), deals:Deal(*)");
+    if (activeSheet) companyQuery = companyQuery.or(activeSheetFilter(activeSheet));
+    const [servicesRes, companiesRes, wonRes] = await Promise.all([
       sb.from("Service").select("*").order("createdAt", { ascending: true }),
-      sb
-        .from("Company")
-        .select("*, contacts:Contact(*), deals:Deal(*)")
+      companyQuery
         .order("updatedAt", { ascending: false })
         .order("createdAt", { ascending: true, referencedTable: "Contact" })
         .order("createdAt", { ascending: true, referencedTable: "Deal" })
